@@ -8,7 +8,7 @@ namespace {
 constexpr std::uint32_t kPolynomial = 0xFFF409u;
 constexpr std::uint32_t kMask24 = 0xFFFFFFu;
 constexpr std::size_t kFrameBits = kLongFrameBytes * 8;
-constexpr std::size_t kParityOffset = kLongFrameBytes - 3;
+constexpr std::size_t kParityBytes = 3;
 
 constexpr std::array<std::uint32_t, 256> makeTable() {
     std::array<std::uint32_t, 256> table{};
@@ -57,11 +57,20 @@ std::uint32_t crcRemainder(const FrameBytes& frame) noexcept {
     return crc24(frame.data(), frame.size());
 }
 
-void sealParity(FrameBytes& frame) noexcept {
-    const std::uint32_t parity = crc24(frame.data(), kParityOffset);
-    frame[kParityOffset] = static_cast<std::uint8_t>(parity >> 16);
-    frame[kParityOffset + 1] = static_cast<std::uint8_t>(parity >> 8);
-    frame[kParityOffset + 2] = static_cast<std::uint8_t>(parity);
+std::uint32_t parityOverlay(const FrameBytes& frame) noexcept {
+    const std::size_t offset = frameLength(frame) - kParityBytes;
+    const std::uint32_t received = (static_cast<std::uint32_t>(frame[offset]) << 16) |
+                                   (static_cast<std::uint32_t>(frame[offset + 1]) << 8) |
+                                   frame[offset + 2];
+    return crc24(frame.data(), offset) ^ received;
+}
+
+void sealParity(FrameBytes& frame, std::uint32_t overlay) noexcept {
+    const std::size_t offset = frameLength(frame) - kParityBytes;
+    const std::uint32_t parity = crc24(frame.data(), offset) ^ overlay;
+    frame[offset] = static_cast<std::uint8_t>(parity >> 16);
+    frame[offset + 1] = static_cast<std::uint8_t>(parity >> 8);
+    frame[offset + 2] = static_cast<std::uint8_t>(parity);
 }
 
 Integrity verifyAndCorrect(FrameBytes& frame, bool allowCorrection) {
