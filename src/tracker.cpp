@@ -38,6 +38,12 @@ void Tracker::update(const Message& message, double time) {
                     ac.altitudeFt = body.altitudeFt;
                 }
                 applyPosition(ac, body, time);
+            } else if constexpr (std::is_same_v<T, AltitudeReply>) {
+                if (body.altitudeFt) {
+                    ac.altitudeFt = body.altitudeFt;
+                }
+            } else if constexpr (std::is_same_v<T, IdentityReply>) {
+                ac.squawk = body.squawk;
             } else if constexpr (std::is_same_v<T, Velocity>) {
                 ac.speedKind = body.kind;
                 if (body.speedKt) {

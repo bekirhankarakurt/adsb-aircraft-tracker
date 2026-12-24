@@ -1,5 +1,6 @@
 #include "adsb/output.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <type_traits>
 
@@ -54,6 +55,20 @@ std::string cell(const std::optional<double>& v, const char* fmt) {
     return v ? format(fmt, *v) : "-";
 }
 
+std::string describeStatus(const FlightStatus& status) {
+    std::string out;
+    if (status.onGround) {
+        out += *status.onGround ? " ground" : " airborne";
+    }
+    if (status.alert) {
+        out += " alert";
+    }
+    if (status.ident) {
+        out += " ident";
+    }
+    return out;
+}
+
 constexpr const char kHtmlTemplate[] = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ADS-B aircraft map</title>
@@ -79,8 +94,8 @@ function draw() {
   const list = snapshot ? snapshot.aircraft : [];
   const fixed = list.filter(a => a.lat !== null && a.lon !== null);
   document.getElementById('stamp').textContent = list.length + ' aircraft, ' + fixed.length + ' with position';
-  document.getElementById('list').innerHTML = '<tr><th>ICAO</th><th>Call</th><th>Alt</th><th>Spd</th></tr>' +
-    list.map(a => '<tr><td>' + a.icao + '</td><td>' + (a.callsign || '-') + '</td><td>' +
+  document.getElementById('list').innerHTML = '<tr><th>ICAO</th><th>Call</th><th>Sqwk</th><th>Alt</th><th>Spd</th></tr>' +
+    list.map(a => '<tr><td>' + a.icao + '</td><td>' + (a.callsign || '-') + '</td><td>' + (a.squawk || '-') + '</td><td>' +
       (a.alt_ft === null ? '-' : a.alt_ft) + '</td><td>' + (a.speed_kt === null ? '-' : Math.round(a.speed_kt)) + '</td></tr>').join('');
   if (!fixed.length) return;
   let lat0 = Math.min(...fixed.map(a => a.lat)), lat1 = Math.max(...fixed.map(a => a.lat));
@@ -117,15 +132,25 @@ std::string formatIcao(std::uint32_t icao) {
 }
 
 std::string formatTable(const std::vector<Aircraft>& aircraft, double now) {
-    std::string out = format("%-6s %-8s %7s %6s %4s %6s %9s %10s %5s %7s\n", "ICAO", "CALLSIGN",
-                             "ALT(ft)", "SPD", "HDG", "VS", "LAT", "LON", "MSGS", "SEEN(s)");
+    const bool squawks = std::any_of(aircraft.begin(), aircraft.end(),
+                                     [](const Aircraft& a) { return !a.squawk.empty(); });
+    std::string out = format("%-6s %-8s ", "ICAO", "CALLSIGN");
+    if (squawks) {
+        out += format("%4s ", "SQWK");
+    }
+    out += format("%7s %6s %4s %6s %9s %10s %5s %7s\n", "ALT(ft)", "SPD", "HDG", "VS", "LAT", "LON",
+                  "MSGS", "SEEN(s)");
     for (const Aircraft& a : aircraft) {
         const std::optional<double> lat = a.position ? std::optional<double>(a.position->lat)
                                                      : std::nullopt;
         const std::optional<double> lon = a.position ? std::optional<double>(a.position->lon)
                                                      : std::nullopt;
-        out += format("%-6s %-8s %7s %6s %4s %6s %9s %10s %5u %7.1f\n", formatIcao(a.icao).c_str(),
-                      a.callsign.empty() ? "-" : a.callsign.c_str(),
+        out += format("%-6s %-8s ", formatIcao(a.icao).c_str(),
+                      a.callsign.empty() ? "-" : a.callsign.c_str());
+        if (squawks) {
+            out += format("%4s ", a.squawk.empty() ? "-" : a.squawk.c_str());
+        }
+        out += format("%7s %6s %4s %6s %9s %10s %5u %7.1f\n",
                       cell(a.altitudeFt, "%d").c_str(), cell(a.speedKt, "%.0f").c_str(),
                       cell(a.headingDeg, "%.0f").c_str(), cell(a.verticalRateFpm, "%+d").c_str(),
                       cell(lat, "%.4f").c_str(), cell(lon, "%.4f").c_str(),
@@ -151,6 +176,14 @@ std::string describeMessage(const Message& message) {
                               cell(body.speedKt, "%.0f").c_str(),
                               cell(body.headingDeg, "%.1f").c_str(),
                               cell(body.verticalRateFpm, "%+d").c_str());
+            } else if constexpr (std::is_same_v<T, AllCallReply>) {
+                out += format("ALLCALL  ca=%u ic=%s%u", message.capability,
+                              body.interrogator.surveillance ? "SI" : "II",
+                              body.interrogator.value);
+            } else if constexpr (std::is_same_v<T, AltitudeReply>) {
+                out += "ALTITUDE alt=" + cell(body.altitudeFt, "%d") + describeStatus(body.status);
+            } else if constexpr (std::is_same_v<T, IdentityReply>) {
+                out += "IDENTITY squawk=" + body.squawk + describeStatus(body.status);
             } else {
                 out += format("TC%u (not decoded)", body.typeCode);
             }
@@ -172,6 +205,7 @@ std::string toJson(const std::vector<Aircraft>& aircraft, double now) {
         out += "  {\"icao\":" + jsonString(formatIcao(a.icao));
         out += ",\"callsign\":" + (a.callsign.empty() ? std::string("null") : jsonString(a.callsign));
         out += ",\"category\":" + (a.category.empty() ? std::string("null") : jsonString(a.category));
+        out += ",\"squawk\":" + (a.squawk.empty() ? std::string("null") : jsonString(a.squawk));
         out += ",\"alt_ft\":" + jsonOr(a.altitudeFt);
         out += ",\"lat\":" + jsonOr(lat, "%.5f");
         out += ",\"lon\":" + jsonOr(lon, "%.5f");
