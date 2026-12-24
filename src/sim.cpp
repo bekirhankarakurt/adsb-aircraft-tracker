@@ -244,4 +244,29 @@ std::string toHexLines(const std::vector<FrameBytes>& frames) {
     return out;
 }
 
+std::string toBeast(const std::vector<FrameBytes>& frames) {
+    constexpr char kEscape = '\x1A';
+    constexpr std::uint64_t kTicksPerFrame = 12000;  // 1 ms at 12 MHz
+    constexpr std::uint8_t kSignalLevel = 0x80;
+    std::string out;
+    const auto put = [&out](std::uint8_t byte) {
+        const char c = static_cast<char>(byte);
+        out.append(c == kEscape ? 2 : 1, c);
+    };
+    std::uint64_t ticks = 0;
+    for (const FrameBytes& f : frames) {
+        ticks += kTicksPerFrame;
+        out.push_back(kEscape);
+        out.push_back(frameLength(f) == kLongFrameBytes ? '3' : '2');
+        for (unsigned shift = 48; shift > 0; shift -= 8) {
+            put(static_cast<std::uint8_t>((ticks >> (shift - 8)) & 0xFFu));
+        }
+        put(kSignalLevel);
+        for (std::size_t i = 0; i < frameLength(f); ++i) {
+            put(f[i]);
+        }
+    }
+    return out;
+}
+
 }  // namespace adsb::sim

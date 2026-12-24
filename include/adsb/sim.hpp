@@ -47,4 +47,7 @@ struct IqOptions {
 
 [[nodiscard]] std::string toHexLines(const std::vector<FrameBytes>& frames);
 
+/// Beast binary messages with a fixed signal level, stamped 1 ms apart.
+[[nodiscard]] std::string toBeast(const std::vector<FrameBytes>& frames);
+
 }  // namespace adsb::sim
