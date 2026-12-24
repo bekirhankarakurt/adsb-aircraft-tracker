@@ -221,7 +221,7 @@ std::vector<std::uint8_t> synthesizeIq(const std::vector<FrameBytes>& frames,
             const bool one = (frame[bit / 8] & (0x80u >> (bit % 8))) != 0;
             chips[16 + 2 * bit + (one ? 0 : 1)] = true;
         }
-        const std::size_t used = 16 + 2 * 8 * frameLength(frame);
+        const std::size_t used = 16 + frameLength(frame) * 16;
         for (std::size_t i = 0; i < used; ++i) {
             emit(chips[i] ? pi : 0.0, chips[i] ? pq : 0.0);
         }

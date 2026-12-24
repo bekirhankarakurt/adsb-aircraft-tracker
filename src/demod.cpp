@@ -10,7 +10,7 @@ namespace {
 constexpr std::size_t kPreambleSamples = 16;
 
 constexpr std::size_t windowSamples(std::size_t frameBytes) {
-    return kPreambleSamples + 2 * 8 * frameBytes;
+    return kPreambleSamples + frameBytes * 16;
 }
 
 bool isSupported(unsigned format) {
