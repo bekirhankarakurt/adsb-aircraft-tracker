@@ -33,5 +33,8 @@ set_tests_properties(cli.hex_live PROPERTIES PASS_REGULAR_EXPRESSION "\\[2J")
 add_test(NAME cli.stdin
   COMMAND ${CMAKE_COMMAND} -DTRACKER=$<TARGET_FILE:adsb-tracker> -DINPUT=${SAMPLES}/sample.iq
           -P ${CMAKE_CURRENT_SOURCE_DIR}/stdin_check.cmake)
+add_test(NAME cli.beast
+  COMMAND ${CMAKE_COMMAND} -DTRACKER=$<TARGET_FILE:adsb-tracker> -DSIM=$<TARGET_FILE:adsb-sim>
+          -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/beast_check.cmake)
 add_test(NAME cli.bad_option COMMAND adsb-tracker --nope)
 set_tests_properties(cli.bad_option PROPERTIES WILL_FAIL TRUE)

@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 
+#include "adsb/beast.hpp"
 #include "adsb/demod.hpp"
 #include "adsb/input.hpp"
 #include "adsb/message.hpp"
@@ -16,7 +17,7 @@
 
 namespace {
 
-enum class Format : std::uint8_t { Auto, Iq, Hex };
+enum class Format : std::uint8_t { Auto, Iq, Hex, Beast };
 
 struct Options {
     std::string input = "-";
@@ -33,7 +34,8 @@ struct Options {
 
 constexpr const char kUsage[] =
     "Usage: adsb-tracker [options] [FILE|-]\n"
-    "  -f, --format iq|hex   input format (default: by extension; .hex/.txt = hex, else iq)\n"
+    "  -f, --format FORMAT   iq, hex or beast (default: by extension; .hex/.txt = hex,\n"
+    "                        .beast = beast, else iq)\n"
     "      --ref LAT,LON     receiver position for single-frame (local) CPR decoding\n"
     "      --json FILE       write aircraft snapshot as JSON ('-' = stdout)\n"
     "      --html FILE       write a self-contained map page\n"
@@ -45,7 +47,8 @@ constexpr const char kUsage[] =
     "      --version         print version\n"
     "  -h, --help            show this help\n"
     "IQ input is unsigned 8-bit interleaved I/Q at 2 Msps (rtl_sdr -s 2000000).\n"
-    "Hex input accepts '*HEX;', '@TTTTTTTTTTTTHEX;' and bare HEX lines.\n";
+    "Hex input accepts '*HEX;', '@TTTTTTTTTTTTHEX;' and bare HEX lines.\n"
+    "Beast input is the binary format of dump1090 port 30005 (12 MHz timestamps).\n";
 
 bool parseReference(const std::string& text, adsb::GeoPoint& out) {
     const auto comma = text.find(',');
@@ -99,11 +102,8 @@ public:
             }
             in = &file;
         }
-        const bool hex = options_.format == Format::Hex ||
-                         (options_.format == Format::Auto &&
-                          (endsWith(options_.input, ".hex") || endsWith(options_.input, ".txt")));
-
-        if (hex) {
+        const Format format = inputFormat();
+        if (format == Format::Hex) {
             const adsb::HexStats stats = adsb::readHex(
                 *in, options_.correct, [this] { return wallSeconds(); },
                 [this](const adsb::RawFrame& f) {
@@ -117,6 +117,24 @@ public:
                         static_cast<unsigned long long>(stats.valid),
                         static_cast<unsigned long long>(stats.corrected),
                         static_cast<unsigned long long>(stats.rejected));
+        } else if (format == Format::Beast) {
+            const adsb::BeastStats stats = adsb::readBeast(
+                *in, options_.correct, [this] { return wallSeconds(); },
+                [this](const adsb::RawFrame& f) {
+                    onFrame(f);
+                    emit(false);
+                });
+            now_ = frameTime_;
+            emit(true);
+            std::fprintf(stderr,
+                        "%llu messages: %llu valid, %llu corrected, %llu rejected, %llu skipped, "
+                        "%llu malformed\n",
+                        static_cast<unsigned long long>(stats.messages),
+                        static_cast<unsigned long long>(stats.valid),
+                        static_cast<unsigned long long>(stats.corrected),
+                        static_cast<unsigned long long>(stats.rejected),
+                        static_cast<unsigned long long>(stats.skipped),
+                        static_cast<unsigned long long>(stats.malformed));
         } else {
             adsb::Demodulator demod(options_.correct, [this](const adsb::RawFrame& f) { onFrame(f); });
             adsb::readIq(*in, demod, [&] {
@@ -137,6 +155,16 @@ public:
 
 private:
     using Clock = std::chrono::steady_clock;
+
+    [[nodiscard]] Format inputFormat() const {
+        if (options_.format != Format::Auto) {
+            return options_.format;
+        }
+        if (endsWith(options_.input, ".hex") || endsWith(options_.input, ".txt")) {
+            return Format::Hex;
+        }
+        return endsWith(options_.input, ".beast") ? Format::Beast : Format::Iq;
+    }
 
     [[nodiscard]] double wallSeconds() const {
         return std::chrono::duration<double>(Clock::now() - start_).count();
@@ -221,6 +249,8 @@ int main(int argc, char** argv) {
                 options.format = Format::Iq;
             } else if (v == "hex") {
                 options.format = Format::Hex;
+            } else if (v == "beast") {
+                options.format = Format::Beast;
             } else {
                 std::fprintf(stderr, "adsb-tracker: unknown format '%s'\n", v.c_str());
                 return 2;

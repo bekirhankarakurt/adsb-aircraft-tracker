@@ -1,6 +1,6 @@
 # adsb-aircraft-tracker
 
-Decode 1090 MHz ADS-B straight from RTL-SDR IQ samples (or hex frames) into a live aircraft table, JSON and an HTML map - modern C++17, no dependencies.
+Decode 1090 MHz ADS-B straight from RTL-SDR IQ samples (or hex and Beast frames) into a live aircraft table, JSON and an HTML map - modern C++17, no dependencies.
 
 [![CI](https://github.com/bekirhankarakurt/adsb-aircraft-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/bekirhankarakurt/adsb-aircraft-tracker/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/bekirhankarakurt/adsb-aircraft-tracker/actions/workflows/codeql.yml/badge.svg)](https://github.com/bekirhankarakurt/adsb-aircraft-tracker/actions/workflows/codeql.yml)
@@ -20,7 +20,7 @@ Decode 1090 MHz ADS-B straight from RTL-SDR IQ samples (or hex frames) into a li
 - **CRC-24 with single-bit error correction**: weak frames are repaired instead of dropped (see the `8 corrected` in the demo).
 - **Full DF17 position pipeline**: identification, airborne position (global even/odd and local CPR decoding), barometric altitude, ground/air speed, heading, vertical rate.
 - **Surveillance replies**: altitude (DF4, including Gillham code), squawk (DF5) and all-call (DF11) frames, checked against recently confirmed aircraft addresses.
-- **Hardware optional**: reads captures, `rtl_sdr` pipes, and `dump1090 --raw` style hex lines; the bundled simulator generates reproducible IQ so everything builds and is tested without a dongle.
+- **Hardware optional**: reads captures, `rtl_sdr` pipes, `dump1090 --raw` style hex lines and Beast binary streams; the bundled simulator generates reproducible IQ so everything builds and is tested without a dongle.
 - **Engineering hygiene**: RAII, no raw `new`/`delete`, zero warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wconversion`, CI on GCC, Clang and ASan/UBSan.
 
 ## Demo
@@ -99,7 +99,7 @@ Open `map.html` in a browser for the aircraft plot.
 
 | Option | Description |
 |---|---|
-| `-f, --format iq\|hex` | input format; default is by extension (`.hex`/`.txt` = hex, otherwise IQ) |
+| `-f, --format iq\|hex\|beast` | input format; default is by extension (`.hex`/`.txt` = hex, `.beast` = Beast, otherwise IQ) |
 | `--ref LAT,LON` | receiver position; lets a single CPR frame be decoded (aircraft within ~180 NM) |
 | `--json FILE` | write the aircraft snapshot as JSON (`-` = stdout) |
 | `--html FILE` | write a self-contained map page |
@@ -112,7 +112,7 @@ Open `map.html` in a browser for the aircraft plot.
 
 Statistics go to stderr, so stdout stays clean for `--json -`. Exit codes: `0` ok, `1` I/O error, `2` usage error.
 
-`adsb-sim --out FILE [--format iq|hex] [--cycles N] [--corrupt N] [--surveillance] [--seed N] [--noise A]` writes the deterministic 3-aircraft scenario used for the samples; `--surveillance` adds DF11, DF4 and DF5 replies.
+`adsb-sim --out FILE [--format iq|hex|beast] [--cycles N] [--corrupt N] [--surveillance] [--seed N] [--noise A]` writes the deterministic 3-aircraft scenario used for the samples; `--surveillance` adds DF11, DF4 and DF5 replies.
 
 ### Recipes
 
@@ -146,7 +146,14 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
 ./build/adsb-tracker -v samples/surveillance.hex   # DF4, DF5 and DF11 replies
 ```
 
-**5. Generate your own test captures, with corruption and noise:**
+**5. Read a Beast stream** (binary format, TCP port 30005 of `dump1090` and `readsb`; tested with generated streams only, not against a running decoder):
+
+```bash
+nc localhost 30005 | ./build/adsb-tracker -f beast --live -
+./build/adsb-sim -f beast -o test.beast && ./build/adsb-tracker test.beast   # no receiver needed
+```
+
+**6. Generate your own test captures, with corruption and noise:**
 
 ```bash
 ./build/adsb-sim -o test.iq --cycles 20 --corrupt 4 --noise 20 --seed 7
@@ -161,8 +168,8 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
                      preamble,    ├──► decodeFrame ────► Tracker ─┼──► JSON   (--json)
                      PPM bits,    │    DF17, DF4/5/11    per ICAO,└──► HTML   (--html)
                      CRC-24 fix   │                      CPR pairing
- hex lines ───────────────────────┘
- (*HEX; @TS+HEX; HEX)
+ hex lines, Beast ────────────────┘
+ (*HEX; @TS+HEX; HEX; binary)
 ```
 
 | Decision | Trade-off |
@@ -173,7 +180,7 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
 | Short frames are never repaired | An overlay cannot be told apart from a flipped bit |
 | Single-bit correction only | Multi-bit repair multiplies false-positive frames on noise; the demodulator drops what it cannot prove |
 | Streaming demodulator with carry-over | Any chunk size works (pipes, files); costs a small tail buffer |
-| Tracker is time-driven by frame time | Replays are deterministic: IQ time comes from the sample clock, hex time from `@` stamps or wall clock |
+| Tracker is time-driven by frame time | Replays are deterministic: IQ time comes from the sample clock, hex and Beast time from their timestamps or wall clock |
 | HTML map is a dependency-free canvas | Works offline and needs no tile server, but draws no basemap |
 
 ## Data formats
@@ -187,6 +194,18 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
 | Bare hex | `8D4840D6202CC371C32CE0576098` |
 
 Blank lines and lines starting with `#` are ignored; the length must match the downlink format (112 bits for DF17, 56 bits for DF4, DF5 and DF11).
+
+### Beast input
+
+Each message is `0x1A`, a type byte, a 6-byte big-endian 12 MHz timestamp, a signal level byte and the frame; a `0x1A` inside the message is sent twice.
+
+| Type | Content | Handling |
+|---|---|---|
+| `2` | 56-bit Mode S frame | decoded |
+| `3` | 112-bit Mode S frame | decoded |
+| `1`, `4`, `5` | Mode A/C, status, position | skipped |
+
+A frame whose length does not match its downlink format is rejected. After damaged or missing bytes the reader continues with the next message. Frames with a zero timestamp or the `MLAT` marker take the time of the previous frame, or wall clock time if there is none. The GPS timestamps of a Radarcape are not supported: they are read as 12 MHz ticks, which gives wrong times. The signal level is ignored.
 
 ### DF17 fields decoded
 
@@ -220,7 +239,7 @@ Unknown values are `null`. `speed_type` is `gs`, `ias` or `tas`.
 ## Testing
 
 ```bash
-ctest --test-dir build --output-on-failure   # 16 tests
+ctest --test-dir build --output-on-failure   # 18 tests
 ./build/tests/adsb_tests crc                 # run one unit suite directly
 ```
 
@@ -233,6 +252,7 @@ ctest --test-dir build --output-on-failure   # 16 tests
 | `cpr` | zone table, published even/odd pair, global/local agreement, zone-boundary rejection |
 | `demod` | exact frame recovery, 1-byte chunks, timestamps, bit repair, heavy noise, pure noise |
 | `input`, `tracker`, `output` | hex dialects, CPR pairing/pruning, JSON escaping, table, HTML |
+| `beast` | escaping, resynchronization, truncation at every byte, length and parity errors, missing timestamps |
 | `samples` | replay of `sample.iq`, `sample.hex`, `reference.hex` |
 | `cli.*` | end-to-end runs of the binary including stdin and bad options |
 
@@ -248,9 +268,9 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 
 **Why is the altitude `-`?** The aircraft has sent no altitude yet, or only an empty, unassigned or metric altitude code.
 
-**What does `rejected` mean?** A preamble plus DF17 header that failed the CRC and could not be repaired with one flipped bit - usually noise. For hex input every line that is not accepted counts, including replies of aircraft that are not confirmed yet.
+**What does `rejected` mean?** A preamble plus DF17 header that failed the CRC and could not be repaired with one flipped bit - usually noise. For hex input every line that is not accepted counts, including replies of aircraft that are not confirmed yet. Beast input counts complete Mode S messages the same way.
 
-**Can I use dump1090 binary Beast output?** Not yet; text hex lines only (see roadmap).
+**Can I use dump1090 binary Beast output?** Yes, with `-f beast`; see recipe 5.
 
 ## Project layout
 
@@ -262,12 +282,13 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 │   ├── codes.hpp           altitude (Gillham, 25 ft) and squawk codes
 │   ├── demod.hpp           streaming IQ -> frames (preamble, PPM)
 │   ├── input.hpp           hex line parser, IQ/hex stream readers
+│   ├── beast.hpp           Beast binary parser and stream reader
 │   ├── message.hpp         DF17, DF4, DF5 and DF11 message types and decoders
 │   ├── validator.hpp       frame acceptance, confirmed addresses
 │   ├── cpr.hpp             CPR encode, global and local decode
 │   ├── tracker.hpp         per-ICAO aircraft state
 │   ├── output.hpp          table, JSON, HTML map
-│   └── sim.hpp             frame encoders and IQ synthesizer
+│   └── sim.hpp             frame encoders, IQ synthesizer, hex and Beast writers
 ├── src/                    implementations (one .cpp per header)
 ├── apps/
 │   ├── tracker_main.cpp    adsb-tracker CLI
@@ -289,7 +310,7 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 - [x] CPR global and local decoding
 - [x] Table, JSON and HTML map output
 - [x] Hex input and deterministic simulator
-- [ ] Binary Beast input
+- [x] Binary Beast input
 - [x] Gillham (Gray-coded) altitude
 - [x] DF11 / DF4 / DF5 frames
 - [ ] DF18 (TIS-B) frames
