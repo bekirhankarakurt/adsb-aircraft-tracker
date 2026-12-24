@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "adsb/codes.hpp"
+
 namespace adsb {
 namespace {
 
@@ -30,9 +32,8 @@ Identification decodeIdentification(Me me, unsigned typeCode) {
 AirbornePosition decodePosition(Me me, unsigned typeCode) {
     AirbornePosition p{};
     const unsigned alt = (static_cast<unsigned>(me[1]) << 4) | (me[2] >> 4);
-    if (typeCode <= 18 && (alt & 0x10u) != 0) {
-        const unsigned n = ((alt & 0xFE0u) >> 1) | (alt & 0xFu);
-        p.altitudeFt = static_cast<int>(n) * 25 - 1000;
+    if (typeCode <= 18) {
+        p.altitudeFt = decodeAltitude12(alt);
     }
     p.odd = ((me[2] >> 2) & 1u) != 0;
     p.cprLat = (static_cast<std::uint32_t>(me[2] & 3u) << 15) |
@@ -88,16 +89,25 @@ std::optional<Velocity> decodeVelocity(Me me) {
     return v;
 }
 
+FlightStatus decodeFlightStatus(unsigned fs) {
+    FlightStatus status{};
+    status.alert = fs >= 2 && fs <= 4;
+    status.ident = fs == 4 || fs == 5;
+    if (fs <= 3) {
+        status.onGround = (fs & 1u) != 0;
+    }
+    return status;
+}
+
 }  // namespace
 
 std::optional<Message> decodeMessage(const FrameBytes& frame) {
-    if ((frame[0] >> 3) != kDfExtendedSquitter) {
+    if (downlinkFormat(frame) != kDfExtendedSquitter) {
         return std::nullopt;
     }
     Message msg{};
     msg.capability = frame[0] & 7u;
-    msg.icao = (static_cast<std::uint32_t>(frame[1]) << 16) |
-               (static_cast<std::uint32_t>(frame[2]) << 8) | frame[3];
+    msg.icao = announcedAddress(frame);
 
     const Me me = frame.data() + 4;
     const unsigned typeCode = me[0] >> 3;
@@ -115,6 +125,52 @@ std::optional<Message> decodeMessage(const FrameBytes& frame) {
         msg.body = Unsupported{typeCode};
     }
     return msg;
+}
+
+std::optional<InterrogatorCode> decodeInterrogator(std::uint32_t overlay) {
+    const std::uint32_t label = overlay >> 4;  // CL field: 0 = II code, 1-4 = SI code block
+    const std::uint32_t code = overlay & 0xFu;
+    if (label == 0) {
+        return InterrogatorCode{false, code};
+    }
+    const std::uint32_t si = (label - 1) * 16 + code;
+    if (label > 4 || si == 0) {  // SI 0 is not assignable
+        return std::nullopt;
+    }
+    return InterrogatorCode{true, si};
+}
+
+std::optional<Message> decodeShortFrame(const FrameBytes& frame) {
+    const std::uint32_t overlay = parityOverlay(frame);
+    const unsigned low = frame[0] & 7u;  // CA in DF11, flight status in DF4/DF5
+    const unsigned field = ((frame[2] & 0x1Fu) << 8) | frame[3];
+    Message msg{};
+    switch (downlinkFormat(frame)) {
+        case kDfAllCallReply: {
+            const auto interrogator = decodeInterrogator(overlay);
+            if (!interrogator) {
+                return std::nullopt;
+            }
+            msg.icao = announcedAddress(frame);
+            msg.capability = low;
+            msg.body = AllCallReply{*interrogator};
+            return msg;
+        }
+        case kDfAltitudeReply:
+            msg.icao = overlay;
+            msg.body = AltitudeReply{decodeAltitude13(field), decodeFlightStatus(low)};
+            return msg;
+        case kDfIdentityReply:
+            msg.icao = overlay;
+            msg.body = IdentityReply{decodeSquawk(field), decodeFlightStatus(low)};
+            return msg;
+        default:
+            return std::nullopt;
+    }
+}
+
+std::optional<Message> decodeFrame(const FrameBytes& frame) {
+    return frameLength(frame) == kShortFrameBytes ? decodeShortFrame(frame) : decodeMessage(frame);
 }
 
 }  // namespace adsb

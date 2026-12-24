@@ -21,6 +21,7 @@ struct Aircraft {
     std::uint32_t icao = 0;
     std::string callsign;
     std::string category;
+    std::string squawk;
     std::optional<int> altitudeFt;
     std::optional<GeoPoint> position;
     std::optional<double> speedKt;
