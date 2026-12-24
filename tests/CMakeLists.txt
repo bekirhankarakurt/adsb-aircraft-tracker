@@ -1,6 +1,7 @@
 add_executable(adsb_tests
   main.cpp
   test_crc.cpp
+  test_codes.cpp
   test_message.cpp
   test_cpr.cpp
   test_demod.cpp
@@ -11,7 +12,7 @@ add_executable(adsb_tests
 target_link_libraries(adsb_tests PRIVATE adsb)
 target_compile_definitions(adsb_tests PRIVATE ADSB_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/samples")
 
-foreach(suite crc message cpr demod input tracker output samples)
+foreach(suite crc codes message cpr demod input tracker output samples)
   add_test(NAME unit.${suite} COMMAND adsb_tests ${suite})
 endforeach()
 
