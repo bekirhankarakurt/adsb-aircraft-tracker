@@ -32,6 +32,7 @@ add_library(adsb STATIC
   src/validator.cpp
   src/demod.cpp
   src/input.cpp
+  src/beast.cpp
   src/tracker.cpp
   src/output.cpp
   src/sim.cpp)
