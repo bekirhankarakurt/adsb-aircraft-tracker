@@ -16,9 +16,10 @@ Decode 1090 MHz ADS-B straight from RTL-SDR IQ samples (or hex frames) into a li
 
 ## Why / what
 
-- **Whole receive chain from scratch**: preamble detection, PPM demodulation, CRC-24, DF17 decoding, CPR, tracking - no `libusb`, no `librtlsdr`, no third-party code.
+- **Whole receive chain from scratch**: preamble detection, PPM demodulation, CRC-24, DF17 and DF4/DF5/DF11 decoding, CPR, tracking - no `libusb`, no `librtlsdr`, no third-party code.
 - **CRC-24 with single-bit error correction**: weak frames are repaired instead of dropped (see the `8 corrected` in the demo).
 - **Full DF17 position pipeline**: identification, airborne position (global even/odd and local CPR decoding), barometric altitude, ground/air speed, heading, vertical rate.
+- **Surveillance replies**: altitude (DF4, including Gillham code), squawk (DF5) and all-call (DF11) frames, checked against recently confirmed aircraft addresses.
 - **Hardware optional**: reads captures, `rtl_sdr` pipes, and `dump1090 --raw` style hex lines; the bundled simulator generates reproducible IQ so everything builds and is tested without a dongle.
 - **Engineering hygiene**: RAII, no raw `new`/`delete`, zero warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wconversion`, CI on GCC, Clang and ASan/UBSan.
 
@@ -95,7 +96,7 @@ Open `map.html` in a browser for the aircraft plot.
 
 Statistics go to stderr, so stdout stays clean for `--json -`. Exit codes: `0` ok, `1` I/O error, `2` usage error.
 
-`adsb-sim --out FILE [--format iq|hex] [--cycles N] [--corrupt N] [--seed N] [--noise A]` writes the deterministic 3-aircraft scenario used for the samples.
+`adsb-sim --out FILE [--format iq|hex] [--cycles N] [--corrupt N] [--surveillance] [--seed N] [--noise A]` writes the deterministic 3-aircraft scenario used for the samples; `--surveillance` adds DF11, DF4 and DF5 replies.
 
 ### Recipes
 
@@ -126,6 +127,7 @@ python3 -m http.server 8080 --directory web
 ```bash
 dump1090 --raw | ./build/adsb-tracker -f hex --live -
 ./build/adsb-tracker -v samples/reference.hex
+./build/adsb-tracker -v samples/surveillance.hex   # DF4, DF5 and DF11 replies
 ```
 
 **5. Generate your own test captures, with corruption and noise:**
@@ -139,9 +141,9 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
 
 ```text
  rtl_sdr / file ──► Demodulator ──┐
- (8-bit IQ, 2 Msps)  magnitude,   │   RawFrame (112 bit, time)    ┌──► table  (stdout)
-                     preamble,    ├──► decodeMessage ──► Tracker ─┼──► JSON   (--json)
-                     PPM bits,    │    DF17 ME fields    per ICAO,└──► HTML   (--html)
+ (8-bit IQ, 2 Msps)  magnitude,   │   RawFrame (56/112 bit, time)   ┌──► table  (stdout)
+                     preamble,    ├──► decodeFrame ────► Tracker ─┼──► JSON   (--json)
+                     PPM bits,    │    DF17, DF4/5/11    per ICAO,└──► HTML   (--html)
                      CRC-24 fix   │                      CPR pairing
  hex lines ───────────────────────┘
  (*HEX; @TS+HEX; HEX)
@@ -151,7 +153,8 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
 |---|---|
 | Fixed 2 Msps, one sample per half-bit | Matches the common `rtl_sdr -s 2000000` pipe and keeps the demodulator simple; no oversampling means slightly less sensitivity than 2.4 Msps decoders |
 | Preamble match at every sample offset | Handles unknown phase alignment without a clock-recovery loop, at the cost of re-checking each sample |
-| Only DF17 is accepted | Its CRC is self-contained, so integrity is verifiable without a ground-truth ICAO list; DF11/DF4/DF5 need interrogator-code handling |
+| Frames with overlaid parity need a confirmed address | DF4/DF5 parity is XORed with the aircraft address and DF11 replies with the interrogator code, so they are accepted only if a clean DF17 or DF11 squitter proved the address in the last 60 s; replies of unknown aircraft are dropped |
+| Short frames are never repaired | An overlay cannot be told apart from a flipped bit |
 | Single-bit correction only | Multi-bit repair multiplies false-positive frames on noise; the demodulator drops what it cannot prove |
 | Streaming demodulator with carry-over | Any chunk size works (pipes, files); costs a small tail buffer |
 | Tracker is time-driven by frame time | Replays are deterministic: IQ time comes from the sample clock, hex time from `@` stamps or wall clock |
@@ -167,22 +170,32 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
 | AVR with 12 MHz timestamp | `@000000B71B008D4840D6202CC371C32CE0576098;` |
 | Bare hex | `8D4840D6202CC371C32CE0576098` |
 
-Blank lines and lines starting with `#` are ignored; frames must be 112 bits.
+Blank lines and lines starting with `#` are ignored; the length must match the downlink format (112 bits for DF17, 56 bits for DF4, DF5 and DF11).
 
 ### DF17 fields decoded
 
 | Type code | Content | Decoded fields |
 |---|---|---|
 | 1-4 | Identification | callsign, category (e.g. `A3`) |
-| 9-18 | Airborne position (baro) | altitude (Q-bit, 25 ft), CPR lat/lon, even/odd flag |
+| 9-18 | Airborne position (baro) | altitude (25 ft or Gillham 100 ft), CPR lat/lon, even/odd flag |
 | 20-22 | Airborne position (GNSS) | CPR lat/lon, even/odd flag |
 | 19 (sub 1-2) | Ground speed | speed, track, vertical rate |
 | 19 (sub 3-4) | Airspeed | IAS/TAS, heading, vertical rate |
 
+### Surveillance frames decoded
+
+| Format | Content | Decoded fields |
+|---|---|---|
+| DF4 | Altitude reply | altitude (25 ft or Gillham 100 ft), flight status |
+| DF5 | Identity reply | squawk, flight status |
+| DF11 | All-call reply | ICAO address, capability, interrogator code (II 0-15 / SI 1-63) |
+
+The interrogator code and flight status (airborne/ground, alert, ident) are shown by `-v`. The table gains a `SQWK` column once a squawk has been received.
+
 ### JSON output
 
 ```json
-{"icao":"4BA8F2","callsign":"THY4KL","category":"A3","alt_ft":8400,"lat":41.20478,"lon":28.77376,
+{"icao":"4BA8F2","callsign":"THY4KL","category":"A3","squawk":null,"alt_ft":8400,"lat":41.20478,"lon":28.77376,
  "speed_kt":249.6,"speed_type":"gs","heading":74.9,"vrate_fpm":1472,"messages":20,"seen_s":0.0}
 ```
 
@@ -191,14 +204,16 @@ Unknown values are `null`. `speed_type` is `gs`, `ias` or `tas`.
 ## Testing
 
 ```bash
-ctest --test-dir build --output-on-failure   # 12 tests
+ctest --test-dir build --output-on-failure   # 15 tests
 ./build/tests/adsb_tests crc                 # run one unit suite directly
 ```
 
 | Suite | Covers |
 |---|---|
-| `crc` | zero remainder, parity sealing, all 112 single-bit repairs, double-bit rejection |
-| `message` | published reference frames, encoder round trip |
+| `crc` | zero remainder, parity sealing, all 112 single-bit repairs, double-bit rejection, published parity overlays |
+| `codes` | published Gillham altitudes, full Gray sequence -1200 to 126700 ft, squawks |
+| `message` | published reference frames, interrogator codes, flight status, encoder round trip |
+| `validator` | address confirmation and expiry, overlay ranges, bit errors in short frames |
 | `cpr` | zone table, published even/odd pair, global/local agreement, zone-boundary rejection |
 | `demod` | exact frame recovery, 1-byte chunks, timestamps, bit repair, heavy noise, pure noise |
 | `input`, `tracker`, `output` | hex dialects, CPR pairing/pruning, JSON escaping, table, HTML |
@@ -215,9 +230,9 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 
 **Aircraft show up without a position.** A global fix needs one even and one odd frame within 10 s. Pass `--ref LAT,LON` to decode single frames near your location.
 
-**Why is the altitude `-`?** Only Q-bit (25 ft) altitude is decoded; Gillham-coded altitude is not.
+**Why is the altitude `-`?** The aircraft has sent no altitude yet, or only an empty, unassigned or metric altitude code.
 
-**What does `rejected` mean?** A preamble plus DF17 header that failed the CRC and could not be repaired with one flipped bit - usually noise.
+**What does `rejected` mean?** A preamble plus DF17 header that failed the CRC and could not be repaired with one flipped bit - usually noise. For hex input every line that is not accepted counts, including replies of aircraft that are not confirmed yet.
 
 **Can I use dump1090 binary Beast output?** Not yet; text hex lines only (see roadmap).
 
@@ -227,10 +242,12 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 .
 ├── CMakeLists.txt          build options, targets, install rules
 ├── include/adsb/           public headers
-│   ├── crc.hpp             CRC-24, parity sealing, single-bit correction
+│   ├── crc.hpp             CRC-24, parity overlay, single-bit correction
+│   ├── codes.hpp           altitude (Gillham, 25 ft) and squawk codes
 │   ├── demod.hpp           streaming IQ -> frames (preamble, PPM)
 │   ├── input.hpp           hex line parser, IQ/hex stream readers
-│   ├── message.hpp         DF17 message types and decoder
+│   ├── message.hpp         DF17, DF4, DF5 and DF11 message types and decoders
+│   ├── validator.hpp       frame acceptance, confirmed addresses
 │   ├── cpr.hpp             CPR encode, global and local decode
 │   ├── tracker.hpp         per-ICAO aircraft state
 │   ├── output.hpp          table, JSON, HTML map
@@ -239,7 +256,7 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 ├── apps/
 │   ├── tracker_main.cpp    adsb-tracker CLI
 │   └── sim_main.cpp        adsb-sim CLI
-├── samples/                sample.iq, sample.hex, reference.hex
+├── samples/                sample.iq, sample.hex, reference.hex, surveillance.hex
 ├── tests/                  dependency-free test runner + suites
 ├── docs/                   demo GIF/cast, GitHub Pages landing page
 ├── scripts/                coverage badge and demo GIF helpers
@@ -257,8 +274,9 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 - [x] Table, JSON and HTML map output
 - [x] Hex input and deterministic simulator
 - [ ] Binary Beast input
-- [ ] Gillham (Gray-coded) altitude
-- [ ] DF11 / DF4 / DF5 and DF18 (TIS-B) frames
+- [x] Gillham (Gray-coded) altitude
+- [x] DF11 / DF4 / DF5 frames
+- [ ] DF18 (TIS-B) frames
 - [ ] 2.4 Msps oversampled demodulation
 - [ ] Map tiles in the HTML view
 
