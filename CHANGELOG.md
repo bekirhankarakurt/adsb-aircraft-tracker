@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Hex lines whose length does not match their downlink format are rejected.
 
+### Fixed
+- `--live` refreshes the table and the JSON/HTML files while reading hex input, not only at the end.
+
 ## [1.0.0] - 2026-11-04
 
 ### Added
