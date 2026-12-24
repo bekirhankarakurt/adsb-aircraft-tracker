@@ -21,6 +21,8 @@ jobs:
         run: cmake --build build -j
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Replay surveillance sample
+        run: ./build/adsb-tracker -v samples/surveillance.hex
 
   sanitizers:
     name: ASan + UBSan
