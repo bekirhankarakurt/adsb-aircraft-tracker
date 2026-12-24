@@ -42,7 +42,11 @@ std::string beast(char type, std::uint64_t ticks, const std::string& payload,
 }
 
 std::string rawBytes(const adsb::FrameBytes& bytes) {
-    return {bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(adsb::frameLength(bytes))};
+    std::string out;
+    for (std::size_t i = 0; i < adsb::frameLength(bytes); ++i) {
+        out.push_back(static_cast<char>(bytes[i]));
+    }
+    return out;
 }
 
 std::string beast(std::uint64_t ticks, const char* hex) {
