@@ -11,20 +11,21 @@ namespace {
 constexpr const char kUsage[] =
     "Usage: adsb-sim --out FILE [options]\n"
     "  -o, --out FILE      output file ('-' = stdout)\n"
-    "  -f, --format iq|hex output format (default iq)\n"
+    "  -f, --format FORMAT iq, hex or beast (default iq)\n"
     "      --cycles N      report cycles per aircraft (default 5)\n"
     "      --corrupt N     flip one bit in every Nth frame (default 0 = off)\n"
     "      --surveillance  also emit DF11, DF4 and DF5 replies\n"
     "      --seed N        noise seed (default 1)\n"
     "      --noise A       uniform noise amplitude, ADC counts (default 6)\n"
     "  -h, --help          show this help\n"
-    "Writes a deterministic 3-aircraft scenario as 2 Msps 8-bit IQ or '*HEX;' lines.\n";
+    "Writes a deterministic 3-aircraft scenario as 2 Msps 8-bit IQ, '*HEX;' lines\n"
+    "or Beast binary messages.\n";
 
 }  // namespace
 
 int main(int argc, char** argv) {
     std::string out;
-    bool hex = false;
+    std::string format = "iq";
     adsb::sim::ScenarioOptions scenario;
     adsb::sim::IqOptions iq;
     for (int i = 1; i < argc; ++i) {
@@ -43,12 +44,11 @@ int main(int argc, char** argv) {
         if (arg == "-o" || arg == "--out") {
             out = value();
         } else if (arg == "-f" || arg == "--format") {
-            const std::string v = value();
-            if (v != "iq" && v != "hex") {
-                std::fputs("adsb-sim: format must be iq or hex\n", stderr);
+            format = value();
+            if (format != "iq" && format != "hex" && format != "beast") {
+                std::fputs("adsb-sim: format must be iq, hex or beast\n", stderr);
                 return 2;
             }
-            hex = v == "hex";
         } else if (arg == "--cycles") {
             scenario.cycles = static_cast<unsigned>(std::strtoul(value(), nullptr, 10));
         } else if (arg == "--corrupt") {
@@ -71,8 +71,10 @@ int main(int argc, char** argv) {
 
     const auto frames = adsb::sim::buildScenario(scenario);
     std::string payload;
-    if (hex) {
+    if (format == "hex") {
         payload = adsb::sim::toHexLines(frames);
+    } else if (format == "beast") {
+        payload = adsb::sim::toBeast(frames);
     } else {
         const auto bytes = adsb::sim::synthesizeIq(frames, iq);
         payload.assign(bytes.begin(), bytes.end());
