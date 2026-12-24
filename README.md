@@ -45,7 +45,23 @@ With `-v`, every decoded message is printed (`adsb-tracker -v -q samples/referen
 [   0.0000] A05F21 VELOCITY tas=375 hdg=244.0 vs=-2304
 ```
 
-Without error correction (`--no-fix`) the same file yields `52 valid, 0 corrected, 8 rejected`.
+Surveillance replies, from `adsb-tracker -v samples/surveillance.hex` (output of the CI run; the first reply arrives before its aircraft is confirmed and is rejected):
+
+```text
+[   0.0000] 4CA7E8 IDENT    DEMO4 (A0)
+[   0.0000] 510AF9 IDENT    DEMO5 (A0)
+[   0.0000] 484FDE ALLCALL  ca=5 ic=II0
+[   0.0000] 4CA7E8 ALTITUDE alt=36000 airborne
+[   0.0000] 510AF9 IDENTITY squawk=0356 airborne alert
+[   0.0000] 484FDE ALLCALL  ca=5 ic=SI6
+ICAO   CALLSIGN SQWK ALT(ft)    SPD  HDG     VS       LAT        LON  MSGS SEEN(s)
+484FDE -           -       -      -    -      -         -          -     2     0.0
+4CA7E8 DEMO4       -   36000      -    -      -         -          -     2     0.0
+510AF9 DEMO5    0356       -      -    -      -         -          -     2     0.0
+7 lines: 6 valid, 0 corrected, 1 rejected
+```
+
+Without error correction (`--no-fix`) `samples/sample.iq` yields `52 valid, 0 corrected, 8 rejected`.
 
 ## Quick start (60 seconds)
 
@@ -141,7 +157,7 @@ dump1090 --raw | ./build/adsb-tracker -f hex --live -
 
 ```text
  rtl_sdr / file ──► Demodulator ──┐
- (8-bit IQ, 2 Msps)  magnitude,   │   RawFrame (56/112 bit, time)   ┌──► table  (stdout)
+ (8-bit IQ, 2 Msps)  magnitude,   │   RawFrame (56/112 bit, time) ┌──► table  (stdout)
                      preamble,    ├──► decodeFrame ────► Tracker ─┼──► JSON   (--json)
                      PPM bits,    │    DF17, DF4/5/11    per ICAO,└──► HTML   (--html)
                      CRC-24 fix   │                      CPR pairing
