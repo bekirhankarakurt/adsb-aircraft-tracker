@@ -27,6 +27,7 @@ endif()
 add_library(adsb STATIC
   src/crc.cpp
   src/cpr.cpp
+  src/codes.cpp
   src/message.cpp
   src/demod.cpp
   src/input.cpp
