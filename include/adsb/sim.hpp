@@ -16,13 +16,22 @@ namespace adsb::sim {
 [[nodiscard]] FrameBytes encodeGroundVelocity(std::uint32_t icao, double speedKt,
                                               double headingDeg, int verticalRateFpm);
 
+/// DF11 reply; `interrogatorOverlay` is the 7-bit CL/IC value (0 for an acquisition squitter).
+[[nodiscard]] FrameBytes encodeAllCall(std::uint32_t icao, unsigned interrogatorOverlay);
+/// DF4 reply with a 25 ft altitude code, airborne.
+[[nodiscard]] FrameBytes encodeAltitudeReply(std::uint32_t icao, int altitudeFt);
+/// DF5 reply, airborne; `squawk` holds four octal digits.
+[[nodiscard]] FrameBytes encodeIdentityReply(std::uint32_t icao, const std::string& squawk);
+
 struct ScenarioOptions {
     unsigned cycles = 5;
     double cycleSeconds = 4.0;
     unsigned corruptEvery = 0;  // flip one bit in every Nth frame (0 = none)
+    bool surveillance = false;  // add DF11, DF4 and DF5 replies to every cycle
 };
 
-/// Three aircraft near Istanbul; each cycle emits identification, even/odd position, velocity.
+/// Three aircraft near Istanbul; each cycle emits identification, even/odd position, velocity
+/// and, on request, the surveillance replies.
 [[nodiscard]] std::vector<FrameBytes> buildScenario(const ScenarioOptions& options);
 
 struct IqOptions {

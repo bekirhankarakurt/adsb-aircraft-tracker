@@ -31,6 +31,21 @@ FrameBytes assemble(std::uint32_t icao, std::uint64_t me) {
     return f;
 }
 
+unsigned altitudeCode12(int altitudeFt) {
+    const auto n = static_cast<unsigned>((altitudeFt + 1000) / 25);
+    return ((n & 0x7F0u) << 1) | 0x10u | (n & 0xFu);
+}
+
+/// DF4/DF5 body: flight status, DR and UM stay zero; the address goes into the parity.
+FrameBytes assembleReply(unsigned format, std::uint32_t icao, unsigned code13) {
+    FrameBytes f{};
+    f[0] = static_cast<std::uint8_t>(format << 3);
+    f[2] = static_cast<std::uint8_t>(code13 >> 8);
+    f[3] = static_cast<std::uint8_t>(code13);
+    sealParity(f, icao);
+    return f;
+}
+
 unsigned charIndex(char c) {
     const char* p = std::find(std::begin(kCharset), std::end(kCharset) - 1, c);
     return p == std::end(kCharset) - 1 ? 0u : static_cast<unsigned>(p - kCharset);
@@ -66,12 +81,13 @@ struct Plan {
     double speedKt;
     double headingDeg;
     int verticalRateFpm;
+    const char* squawk;
 };
 
 constexpr Plan kPlans[] = {
-    {0x4BA8F2, "THY4KL", 3, 41.2000, 28.7500, 8000, 250.0, 75.0, 1500},
-    {0x4BC1D5, "PGT2312", 3, 40.9000, 29.4000, 36000, 440.0, 270.0, 0},
-    {0x4BB3A7, "TKJ77", 2, 41.4500, 28.2000, 22000, 320.0, 150.0, -1800},
+    {0x4BA8F2, "THY4KL", 3, 41.2000, 28.7500, 8000, 250.0, 75.0, 1500, "2417"},
+    {0x4BC1D5, "PGT2312", 3, 40.9000, 29.4000, 36000, 440.0, 270.0, 0, "5630"},
+    {0x4BB3A7, "TKJ77", 2, 41.4500, 28.2000, 22000, 320.0, 150.0, -1800, "1052"},
 };
 
 }  // namespace
@@ -89,12 +105,10 @@ FrameBytes encodeIdentification(std::uint32_t icao, const std::string& callsign,
 }
 
 FrameBytes encodePosition(std::uint32_t icao, int altitudeFt, double lat, double lon, bool odd) {
-    const auto n = static_cast<std::uint64_t>((altitudeFt + 1000) / 25);
-    const std::uint64_t alt = ((n & 0x7F0u) << 1) | 0x10u | (n & 0xFu);
     const CprCoordinates cpr = cprEncode({lat, lon}, odd);
     std::uint64_t me = 0;
     putBits(me, 1, 5, 11);
-    putBits(me, 9, 12, alt);
+    putBits(me, 9, 12, altitudeCode12(altitudeFt));
     putBits(me, 22, 1, odd ? 1u : 0u);
     putBits(me, 23, 17, cpr.lat);
     putBits(me, 40, 17, cpr.lon);
@@ -118,6 +132,34 @@ FrameBytes encodeGroundVelocity(std::uint32_t icao, double speedKt, double headi
     return assemble(icao, me);
 }
 
+FrameBytes encodeAllCall(std::uint32_t icao, unsigned interrogatorOverlay) {
+    FrameBytes f{};
+    f[0] = static_cast<std::uint8_t>(kDfAllCallReply << 3 | 5u);
+    f[1] = static_cast<std::uint8_t>(icao >> 16);
+    f[2] = static_cast<std::uint8_t>(icao >> 8);
+    f[3] = static_cast<std::uint8_t>(icao);
+    sealParity(f, interrogatorOverlay);
+    return f;
+}
+
+FrameBytes encodeAltitudeReply(std::uint32_t icao, int altitudeFt) {
+    const unsigned code = altitudeCode12(altitudeFt);
+    return assembleReply(kDfAltitudeReply, icao, ((code & 0xFC0u) << 1) | (code & 0x3Fu));
+}
+
+FrameBytes encodeIdentityReply(std::uint32_t icao, const std::string& squawk) {
+    // Bit position of each digit's 1, 2 and 4 pulse, digits in A B C D order.
+    constexpr unsigned kPulses[4][3] = {{11, 9, 7}, {5, 3, 1}, {12, 10, 8}, {4, 2, 0}};
+    unsigned code = 0;
+    for (std::size_t digit = 0; digit < 4 && digit < squawk.size(); ++digit) {
+        const auto value = static_cast<unsigned>(squawk[digit] - '0');
+        for (unsigned pulse = 0; pulse < 3; ++pulse) {
+            code |= ((value >> pulse) & 1u) << kPulses[digit][pulse];
+        }
+    }
+    return assembleReply(kDfIdentityReply, icao, code);
+}
+
 std::vector<FrameBytes> buildScenario(const ScenarioOptions& options) {
     std::vector<FrameBytes> frames;
     for (unsigned cycle = 0; cycle < options.cycles; ++cycle) {
@@ -134,11 +176,16 @@ std::vector<FrameBytes> buildScenario(const ScenarioOptions& options) {
             frames.push_back(encodePosition(p.icao, alt, lat, lon, true));
             frames.push_back(
                 encodeGroundVelocity(p.icao, p.speedKt, p.headingDeg, p.verticalRateFpm));
+            if (options.surveillance) {
+                frames.push_back(encodeAllCall(p.icao, cycle % 16));
+                frames.push_back(encodeAltitudeReply(p.icao, alt));
+                frames.push_back(encodeIdentityReply(p.icao, p.squawk));
+            }
         }
     }
     if (options.corruptEvery > 0) {
         for (std::size_t i = options.corruptEvery - 1; i < frames.size(); i += options.corruptEvery) {
-            const std::size_t bit = 8 + (i * 37) % 96;  // never touch the DF field
+            const std::size_t bit = 8 + (i * 37) % (frameLength(frames[i]) * 8 - 16);  // never touch the DF field
             frames[i][bit / 8] = static_cast<std::uint8_t>(frames[i][bit / 8] ^ (0x80u >> (bit % 8)));
         }
     }
@@ -170,12 +217,13 @@ std::vector<std::uint8_t> synthesizeIq(const std::vector<FrameBytes>& frames,
         for (const std::size_t s : {0u, 2u, 7u, 9u}) {
             chips[s] = true;
         }
-        for (std::size_t bit = 0; bit < 112; ++bit) {
+        for (std::size_t bit = 0; bit < frameLength(frame) * 8; ++bit) {
             const bool one = (frame[bit / 8] & (0x80u >> (bit % 8))) != 0;
             chips[16 + 2 * bit + (one ? 0 : 1)] = true;
         }
-        for (const bool on : chips) {
-            emit(on ? pi : 0.0, on ? pq : 0.0);
+        const std::size_t used = 16 + 2 * 8 * frameLength(frame);
+        for (std::size_t i = 0; i < used; ++i) {
+            emit(chips[i] ? pi : 0.0, chips[i] ? pq : 0.0);
         }
         silence(options.gapSamples);
     }
@@ -186,9 +234,9 @@ std::string toHexLines(const std::vector<FrameBytes>& frames) {
     std::string out;
     for (const FrameBytes& f : frames) {
         out.push_back('*');
-        for (const std::uint8_t b : f) {
+        for (std::size_t i = 0; i < frameLength(f); ++i) {
             char buf[3];
-            std::snprintf(buf, sizeof buf, "%02X", static_cast<unsigned>(b));
+            std::snprintf(buf, sizeof buf, "%02X", static_cast<unsigned>(f[i]));
             out += buf;
         }
         out += ";\n";
