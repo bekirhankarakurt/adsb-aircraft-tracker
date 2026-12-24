@@ -1,5 +1,6 @@
 #include <string>
 
+#include "adsb/input.hpp"
 #include "adsb/output.hpp"
 #include "adsb/sim.hpp"
 #include "check.hpp"
@@ -60,4 +61,25 @@ ADSB_TEST(output, html_embeds_snapshot) {
     CHECK(contains(page, "<canvas"));
     CHECK(contains(page, "let snapshot = {\"now\":3.000"));
     CHECK(!contains(page, "/*SNAPSHOT*/"));
+}
+
+ADSB_TEST(output, squawk_appears_only_when_known) {
+    auto aircraft = fixture();
+    CHECK(!contains(adsb::formatTable(aircraft, 3.0), "SQWK"));
+    CHECK(contains(adsb::toJson(aircraft, 3.0), "\"squawk\":null"));
+    aircraft[0].squawk = "0356";
+    const std::string table = adsb::formatTable(aircraft, 3.0);
+    CHECK(contains(table, "CALLSIGN SQWK ALT(ft)"));
+    CHECK(contains(table, "0356"));
+    CHECK(contains(adsb::toJson(aircraft, 3.0), "\"squawk\":\"0356\""));
+}
+
+ADSB_TEST(output, describe_surveillance_replies) {
+    const auto describe = [](const char* hex) {
+        return adsb::describeMessage(*adsb::decodeFrame(adsb::parseHexLine(hex)->bytes));
+    };
+    CHECK(describe("2000171806A983") == "4CA7E8 ALTITUDE alt=36000 airborne");
+    CHECK(describe("2A00516D492B80") == "510AF9 IDENTITY squawk=0356 airborne alert");
+    CHECK(describe("5D484FDEA248F5") == "484FDE ALLCALL  ca=5 ic=SI6");
+    CHECK(describe("5D484FDEA248E3") == "484FDE ALLCALL  ca=5 ic=II0");
 }

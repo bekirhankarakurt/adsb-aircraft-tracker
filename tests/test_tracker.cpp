@@ -64,3 +64,23 @@ ADSB_TEST(tracker, prune_removes_silent_aircraft) {
     CHECK(t.prune(100.0, 60.0) == 1);
     CHECK(t.snapshot().size() == 1 && t.snapshot()[0].icao == 2);
 }
+
+ADSB_TEST(tracker, surveillance_replies_update_altitude_and_squawk) {
+    adsb::Tracker t;
+    const auto reply = [](const adsb::FrameBytes& f) { return *adsb::decodeFrame(f); };
+    t.update(msg(adsb::sim::encodeIdentification(0x111111, "ABC123", 4, 3)), 1.0);
+    t.update(reply(adsb::sim::encodeAllCall(0x111111, 3)), 2.0);
+    CHECK(t.snapshot()[0].squawk.empty() && !t.snapshot()[0].altitudeFt.has_value());
+    t.update(reply(adsb::sim::encodeAltitudeReply(0x111111, 9000)), 3.0);
+    t.update(reply(adsb::sim::encodeIdentityReply(0x111111, "2417")), 4.0);
+    adsb::FrameBytes noAltitude{};
+    noAltitude[0] = static_cast<std::uint8_t>(adsb::kDfAltitudeReply << 3);
+    adsb::sealParity(noAltitude, 0x111111);
+    t.update(reply(noAltitude), 5.0);
+
+    const auto all = t.snapshot();
+    CHECK(all.size() == 1);
+    CHECK(all[0].altitudeFt == 9000);  // an empty altitude field keeps the last value
+    CHECK(all[0].squawk == "2417" && all[0].callsign == "ABC123");
+    CHECK(all[0].messages == 5 && all[0].lastSeen == 5.0);
+}

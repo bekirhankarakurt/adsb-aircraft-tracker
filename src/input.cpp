@@ -5,13 +5,14 @@
 #include <string>
 #include <vector>
 
+#include "adsb/validator.hpp"
+
 namespace adsb {
 namespace {
 
 constexpr std::size_t kChunkBytes = std::size_t{64} * 1024;
 constexpr double kMlatClockHz = 12.0e6;
 constexpr std::size_t kTimestampDigits = 12;
-constexpr std::size_t kFrameDigits = kLongFrameBytes * 2u;
 
 int hexValue(char c) {
     if (c >= '0' && c <= '9') {
@@ -64,7 +65,7 @@ std::optional<HexLine> parseHexLine(std::string_view line) {
         s.remove_prefix(1);
     } else if (!s.empty() && s.front() == '@') {
         s.remove_prefix(1);
-        if (s.size() != kTimestampDigits + kFrameDigits) {
+        if (s.size() < kTimestampDigits) {
             return std::nullopt;
         }
         std::array<std::uint8_t, 6> raw{};
@@ -78,7 +79,9 @@ std::optional<HexLine> parseHexLine(std::string_view line) {
         out.timestamp = static_cast<double>(ticks) / kMlatClockHz;
         s.remove_prefix(kTimestampDigits);
     }
-    if (!parseHex(s, out.bytes.data(), out.bytes.size())) {
+    const std::size_t length = s.size() / 2;
+    if ((length != kShortFrameBytes && length != kLongFrameBytes) ||
+        !parseHex(s, out.bytes.data(), length) || frameLength(out.bytes) != length) {
         return std::nullopt;
     }
     return out;
@@ -103,6 +106,7 @@ void readIq(std::istream& in, Demodulator& demod, const std::function<void()>& o
 HexStats readHex(std::istream& in, bool correctErrors, const std::function<double()>& clock,
                  const FrameHandler& handler) {
     HexStats stats;
+    FrameValidator validator(correctErrors);
     std::string line;
     while (std::getline(in, line)) {
         const std::string_view text = trim(line);
@@ -115,14 +119,15 @@ HexStats readHex(std::istream& in, bool correctErrors, const std::function<doubl
             ++stats.rejected;
             continue;
         }
-        const Integrity integrity = verifyAndCorrect(parsed->bytes, correctErrors);
+        const double time = parsed->timestamp.value_or(clock());
+        const Integrity integrity = validator.check(parsed->bytes, time);
         if (integrity == Integrity::Invalid) {
             ++stats.rejected;
             continue;
         }
         const bool corrected = integrity == Integrity::Corrected;
         ++(corrected ? stats.corrected : stats.valid);
-        handler(RawFrame{parsed->bytes, parsed->timestamp.value_or(clock()), corrected});
+        handler(RawFrame{parsed->bytes, time, corrected});
     }
     return stats;
 }

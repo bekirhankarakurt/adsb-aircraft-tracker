@@ -29,6 +29,7 @@ add_library(adsb STATIC
   src/cpr.cpp
   src/codes.cpp
   src/message.cpp
+  src/validator.cpp
   src/demod.cpp
   src/input.cpp
   src/tracker.cpp

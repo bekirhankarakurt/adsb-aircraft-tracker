@@ -141,7 +141,7 @@ private:
 
     void onFrame(const adsb::RawFrame& frame) {
         frameTime_ = frame.time;
-        if (const auto message = adsb::decodeMessage(frame.bytes)) {
+        if (const auto message = adsb::decodeFrame(frame.bytes)) {
             if (options_.verbose) {
                 std::printf("[%9.4f] %s%s\n", frame.time, adsb::describeMessage(*message).c_str(),
                             frame.corrected ? "  (bit corrected)" : "");
