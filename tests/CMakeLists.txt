@@ -27,6 +27,8 @@ set_tests_properties(cli.hex PROPERTIES PASS_REGULAR_EXPRESSION
 add_test(NAME cli.surveillance COMMAND adsb-tracker -v ${SAMPLES}/surveillance.hex)
 set_tests_properties(cli.surveillance PROPERTIES PASS_REGULAR_EXPRESSION
   "ic=SI6.*4CA7E8 DEMO4 +- +36000.*510AF9 DEMO5 +0356.*7 lines: 6 valid, 0 corrected, 1 rejected")
+add_test(NAME cli.hex_live COMMAND adsb-tracker --live ${SAMPLES}/reference.hex)
+set_tests_properties(cli.hex_live PROPERTIES PASS_REGULAR_EXPRESSION "\\[2J")
 add_test(NAME cli.stdin
   COMMAND ${CMAKE_COMMAND} -DTRACKER=$<TARGET_FILE:adsb-tracker> -DINPUT=${SAMPLES}/sample.iq
           -P ${CMAKE_CURRENT_SOURCE_DIR}/stdin_check.cmake)

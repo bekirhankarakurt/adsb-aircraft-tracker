@@ -220,7 +220,7 @@ Unknown values are `null`. `speed_type` is `gs`, `ias` or `tas`.
 ## Testing
 
 ```bash
-ctest --test-dir build --output-on-failure   # 15 tests
+ctest --test-dir build --output-on-failure   # 16 tests
 ./build/tests/adsb_tests crc                 # run one unit suite directly
 ```
 

@@ -106,7 +106,10 @@ public:
         if (hex) {
             const adsb::HexStats stats = adsb::readHex(
                 *in, options_.correct, [this] { return wallSeconds(); },
-                [this](const adsb::RawFrame& f) { onFrame(f); });
+                [this](const adsb::RawFrame& f) {
+                    onFrame(f);
+                    emit(false);
+                });
             now_ = frameTime_;
             emit(true);
             std::fprintf(stderr, "%llu lines: %llu valid, %llu corrected, %llu rejected\n",
