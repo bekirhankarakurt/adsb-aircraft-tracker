@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - DF4 altitude, DF5 identity (squawk) and DF11 all-call decoding from IQ and 56-bit hex input,
   accepted only for aircraft confirmed by a frame with plain parity in the last 60 s.
 - `squawk` in the JSON snapshot, the HTML list and, once known, the table.
+- Binary Beast input (`-f beast`, `*.beast`) from files and pipes, and `adsb-sim --format beast`.
 - `adsb-sim --surveillance` and `samples/surveillance.hex`.
 
 ### Changed
