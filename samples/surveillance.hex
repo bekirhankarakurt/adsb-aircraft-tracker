@@ -1,0 +1,10 @@
+# Published Mode S replies: DF4 altitude, DF5 identity and DF11 all-call (interrogator SI 6).
+# Their parity is overlaid, so each aircraft is first introduced by a frame with plain parity;
+# those three frames are generated. The first DF4 precedes its introduction and is rejected.
+*2000171806A983;
+*8D4CA7E82010534FD2082017473D;
+*8D510AF92010534FD6082055F741;
+*5D484FDEA248E3;
+*2000171806A983;
+*2A00516D492B80;
+*5D484FDEA248F5;

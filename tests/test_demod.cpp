@@ -93,3 +93,39 @@ ADSB_TEST(demod, pure_noise_yields_nothing) {
     (void)c.run(adsb::sim::synthesizeIq(std::vector<adsb::FrameBytes>(200, adsb::FrameBytes{}), o) , 1 << 16);
     CHECK(c.frames.empty());
 }
+
+ADSB_TEST(demod, recovers_mixed_short_and_long_frames) {
+    adsb::sim::ScenarioOptions o;
+    o.cycles = 2;
+    o.surveillance = true;
+    const auto frames = adsb::sim::buildScenario(o);
+    CHECK(frames.size() == 42);
+    const auto iq = adsb::sim::synthesizeIq(frames, {});
+    for (const std::size_t chunk : {1u, 333u, 65536u}) {
+        Capture c;
+        const auto stats = c.run(iq, chunk);
+        CHECK(stats.valid == frames.size() && stats.corrected == 0);
+        CHECK(c.frames.size() == frames.size());
+        for (std::size_t i = 0; i < frames.size() && i < c.frames.size(); ++i) {
+            CHECK(c.frames[i].bytes == frames[i]);
+        }
+    }
+}
+
+ADSB_TEST(demod, short_frame_at_the_end_of_the_stream) {
+    adsb::sim::IqOptions o;
+    o.gapSamples = 4;
+    Capture c;
+    (void)c.run(adsb::sim::synthesizeIq({adsb::sim::encodeAllCall(0x4BA8F2, 0)}, o), 1 << 16);
+    CHECK(c.frames.size() == 1);
+}
+
+ADSB_TEST(demod, replies_of_unknown_aircraft_are_dropped) {
+    Capture c;
+    (void)c.run(adsb::sim::synthesizeIq({adsb::sim::encodeAltitudeReply(0x4BA8F2, 9000),
+                                         adsb::sim::encodeIdentityReply(0x4BA8F2, "2417"),
+                                         adsb::sim::encodeAllCall(0x4BA8F2, 5)},
+                                        {}),
+                1 << 16);
+    CHECK(c.frames.empty());
+}

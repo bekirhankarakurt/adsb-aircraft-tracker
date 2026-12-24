@@ -22,7 +22,8 @@ struct HexStats {
     std::uint64_t rejected = 0;
 };
 
-/// Parses "*HEX;", "@TTTTTTTTTTTTHEX;" or bare HEX for a 112-bit frame.
+/// Parses "*HEX;", "@TTTTTTTTTTTTHEX;" or bare HEX. The digit count must match the length (56 or 112
+/// bits) implied by the downlink format.
 [[nodiscard]] std::optional<HexLine> parseHexLine(std::string_view line);
 
 /// Reads 8-bit IQ in 64 KiB chunks; `onChunk` runs after each chunk (may be empty).
