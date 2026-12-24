@@ -45,3 +45,22 @@ ADSB_TEST(crc, intact_frame_reports_valid) {
     adsb::FrameBytes f = klm();
     CHECK(adsb::verifyAndCorrect(f, true) == adsb::Integrity::Valid);
 }
+
+// The interrogator (SI 6, CL/IC 0x16) and both addresses are published with these frames.
+ADSB_TEST(crc, parity_overlay_matches_published_values) {
+    const auto overlay = [](const char* hex) {
+        return adsb::parityOverlay(adsb::parseHexLine(hex)->bytes);
+    };
+    CHECK(overlay("8D4840D6202CC371C32CE0576098") == 0);
+    CHECK(overlay("5D484FDEA248F5") == 0x16);
+    CHECK(overlay("A0001839CA3800315800007448D9") == 0x400940);
+    CHECK(overlay("A000139381951536E024D4CCF6B5") == 0x3C4DD2);
+}
+
+ADSB_TEST(crc, seal_parity_applies_an_overlay_to_short_frames) {
+    const adsb::FrameBytes published = adsb::parseHexLine("5D484FDEA248F5")->bytes;
+    adsb::FrameBytes f = published;
+    f[4] = f[5] = f[6] = 0;
+    adsb::sealParity(f, 0x16);
+    CHECK(f == published);
+}
