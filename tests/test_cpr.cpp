@@ -52,3 +52,39 @@ ADSB_TEST(cpr, pair_straddling_a_zone_boundary_is_rejected) {
     const auto odd = adsb::cprEncode({10.471, 20.0}, true);
     CHECK(!adsb::cprDecodeGlobal(even, odd, true).has_value());
 }
+
+ADSB_TEST(cpr, surface_global_decode_published_pair) {
+    const adsb::CprCoordinates evenCpr{115609, 116941};
+    const adsb::CprCoordinates oddCpr{39199, 110269};
+    const auto fix = adsb::cprDecodeGlobalSurface(evenCpr, oddCpr, true, {51.990, 4.375});
+    CHECK(fix.has_value());
+    if (fix) {
+        CHECK_NEAR(fix->lat, 52.3206, 1e-3);
+        CHECK_NEAR(fix->lon, 4.7347, 1e-3);
+    }
+}
+
+ADSB_TEST(cpr, surface_local_decode_published_frame) {
+    const auto local = adsb::cprDecodeLocalSurface({39195, 110320}, true, {52.320607, 4.734735});
+    CHECK_NEAR(local.lat, 52.320561, 1e-4);
+    CHECK_NEAR(local.lon, 4.735735, 1e-4);
+}
+
+ADSB_TEST(cpr, surface_round_trip_hemispheres_and_quadrants) {
+    const adsb::GeoPoint points[] = {{52.32, 4.73},   {-33.92, 18.42}, {40.64, -73.78},
+                                     {35.55, 139.78}, {-37.67, 144.84}, {51.47, -0.45},
+                                     {1.35, 103.99},  {-22.91, -43.17}};
+    for (const adsb::GeoPoint& p : points) {
+        const auto even = adsb::cprEncodeSurface(p, false);
+        const auto odd = adsb::cprEncodeSurface(p, true);
+        const auto global = adsb::cprDecodeGlobalSurface(even, odd, true, {p.lat + 0.2, p.lon - 0.2});
+        CHECK(global.has_value());
+        if (global) {
+            CHECK_NEAR(global->lat, p.lat, 1e-3);
+            CHECK_NEAR(global->lon, p.lon, 1e-3);
+        }
+        const auto local = adsb::cprDecodeLocalSurface(odd, true, {p.lat + 0.05, p.lon - 0.04});
+        CHECK_NEAR(local.lat, p.lat, 1e-3);
+        CHECK_NEAR(local.lon, p.lon, 1e-3);
+    }
+}

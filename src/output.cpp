@@ -23,6 +23,29 @@ const char* speedLabel(SpeedKind kind) {
     return "gs";
 }
 
+const char* sourceLabel(ReportSource source) {
+    switch (source) {
+        case ReportSource::Adsb: return "adsb";
+        case ReportSource::Adsr: return "adsr";
+        case ReportSource::Tisb: return "tisb";
+    }
+    return "adsb";
+}
+
+const char* groundLabel(const std::optional<bool>& onGround) {
+    if (!onGround) {
+        return "-";
+    }
+    return *onGround ? "GND" : "AIR";
+}
+
+std::string jsonBool(const std::optional<bool>& v) {
+    if (!v) {
+        return "null";
+    }
+    return *v ? "true" : "false";
+}
+
 std::string jsonString(const std::string& s) {
     std::string out = "\"";
     for (const char c : s) {
@@ -94,9 +117,10 @@ function draw() {
   const list = snapshot ? snapshot.aircraft : [];
   const fixed = list.filter(a => a.lat !== null && a.lon !== null);
   document.getElementById('stamp').textContent = list.length + ' aircraft, ' + fixed.length + ' with position';
-  document.getElementById('list').innerHTML = '<tr><th>ICAO</th><th>Call</th><th>Sqwk</th><th>Alt</th><th>Spd</th></tr>' +
+  document.getElementById('list').innerHTML = '<tr><th>ICAO</th><th>Call</th><th>Sqwk</th><th>Alt</th><th>Spd</th><th>Gnd</th><th>Src</th></tr>' +
     list.map(a => '<tr><td>' + a.icao + '</td><td>' + (a.callsign || '-') + '</td><td>' + (a.squawk || '-') + '</td><td>' +
-      (a.alt_ft === null ? '-' : a.alt_ft) + '</td><td>' + (a.speed_kt === null ? '-' : Math.round(a.speed_kt)) + '</td></tr>').join('');
+      (a.alt_ft === null ? '-' : a.alt_ft) + '</td><td>' + (a.speed_kt === null ? '-' : Math.round(a.speed_kt)) + '</td><td>' +
+      (a.on_ground === true ? 'yes' : a.on_ground === false ? 'no' : '-') + '</td><td>' + (a.source || '-') + '</td></tr>').join('');
   if (!fixed.length) return;
   let lat0 = Math.min(...fixed.map(a => a.lat)), lat1 = Math.max(...fixed.map(a => a.lat));
   let lon0 = Math.min(...fixed.map(a => a.lon)), lon1 = Math.max(...fixed.map(a => a.lon));
@@ -108,13 +132,19 @@ function draw() {
   ctx.font = '12px system-ui'; ctx.strokeStyle = '#1f3349'; ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
   for (const a of fixed) {
     const x = px(a), y = py(a), hd = (a.heading || 0) * Math.PI / 180;
-    ctx.fillStyle = '#4cc9f0'; ctx.beginPath();
-    ctx.moveTo(x + 9 * Math.sin(hd), y - 9 * Math.cos(hd));
-    ctx.lineTo(x + 5 * Math.sin(hd + 2.5), y - 5 * Math.cos(hd + 2.5));
-    ctx.lineTo(x + 5 * Math.sin(hd - 2.5), y - 5 * Math.cos(hd - 2.5));
-    ctx.closePath(); ctx.fill();
+    const ground = a.on_ground === true;
+    ctx.fillStyle = ground ? '#f4a261' : '#4cc9f0'; ctx.beginPath();
+    if (ground) {
+      ctx.rect(x - 5, y - 5, 10, 10);
+    } else {
+      ctx.moveTo(x + 9 * Math.sin(hd), y - 9 * Math.cos(hd));
+      ctx.lineTo(x + 5 * Math.sin(hd + 2.5), y - 5 * Math.cos(hd + 2.5));
+      ctx.lineTo(x + 5 * Math.sin(hd - 2.5), y - 5 * Math.cos(hd - 2.5));
+      ctx.closePath();
+    }
+    ctx.fill();
     ctx.fillStyle = '#e0e6ed';
-    ctx.fillText((a.callsign || a.icao) + (a.alt_ft === null ? '' : ' FL' + Math.round(a.alt_ft / 100)), x + 10, y + 4);
+    ctx.fillText((a.callsign || a.icao) + (ground ? ' GND' : (a.alt_ft === null ? '' : ' FL' + Math.round(a.alt_ft / 100))), x + 10, y + 4);
   }
 }
 async function poll() {
@@ -131,36 +161,43 @@ std::string formatIcao(std::uint32_t icao) {
     return format("%06X", static_cast<unsigned>(icao));
 }
 
+std::string formatAddress(std::uint32_t address, bool nonIcao) {
+    return nonIcao ? "~" + formatIcao(address) : formatIcao(address);
+}
+
 std::string formatTable(const std::vector<Aircraft>& aircraft, double now) {
     const bool squawks = std::any_of(aircraft.begin(), aircraft.end(),
                                      [](const Aircraft& a) { return !a.squawk.empty(); });
-    std::string out = format("%-6s %-8s ", "ICAO", "CALLSIGN");
+    const bool wide = std::any_of(aircraft.begin(), aircraft.end(),
+                                  [](const Aircraft& a) { return a.nonIcao; });
+    std::string out = format(wide ? "%-7s %-8s " : "%-6s %-8s ", "ICAO", "CALLSIGN");
     if (squawks) {
         out += format("%4s ", "SQWK");
     }
-    out += format("%7s %6s %4s %6s %9s %10s %5s %7s\n", "ALT(ft)", "SPD", "HDG", "VS", "LAT", "LON",
-                  "MSGS", "SEEN(s)");
+    out += format("%7s %6s %4s %6s %9s %10s %5s %7s %3s %4s\n", "ALT(ft)", "SPD", "HDG", "VS", "LAT",
+                  "LON", "MSGS", "SEEN(s)", "GND", "SRC");
     for (const Aircraft& a : aircraft) {
         const std::optional<double> lat = a.position ? std::optional<double>(a.position->lat)
                                                      : std::nullopt;
         const std::optional<double> lon = a.position ? std::optional<double>(a.position->lon)
                                                      : std::nullopt;
-        out += format("%-6s %-8s ", formatIcao(a.icao).c_str(),
+        out += format(wide ? "%-7s %-8s " : "%-6s %-8s ", formatAddress(a.icao, a.nonIcao).c_str(),
                       a.callsign.empty() ? "-" : a.callsign.c_str());
         if (squawks) {
             out += format("%4s ", a.squawk.empty() ? "-" : a.squawk.c_str());
         }
-        out += format("%7s %6s %4s %6s %9s %10s %5u %7.1f\n",
+        out += format("%7s %6s %4s %6s %9s %10s %5u %7.1f %3s %4s\n",
                       cell(a.altitudeFt, "%d").c_str(), cell(a.speedKt, "%.0f").c_str(),
                       cell(a.headingDeg, "%.0f").c_str(), cell(a.verticalRateFpm, "%+d").c_str(),
                       cell(lat, "%.4f").c_str(), cell(lon, "%.4f").c_str(),
-                      static_cast<unsigned>(a.messages), now - a.lastSeen);
+                      static_cast<unsigned>(a.messages), now - a.lastSeen, groundLabel(a.onGround),
+                      sourceLabel(a.source));
     }
     return out;
 }
 
 std::string describeMessage(const Message& message) {
-    std::string out = formatIcao(message.icao) + " ";
+    std::string out = formatAddress(message.icao, message.nonIcao) + " ";
     std::visit(
         [&](const auto& body) {
             using T = std::decay_t<decltype(body)>;
@@ -169,6 +206,11 @@ std::string describeMessage(const Message& message) {
             } else if constexpr (std::is_same_v<T, AirbornePosition>) {
                 out += format("POSITION %s alt=%s cpr=(%u,%u)", body.odd ? "odd " : "even",
                               cell(body.altitudeFt, "%d").c_str(),
+                              static_cast<unsigned>(body.cprLat),
+                              static_cast<unsigned>(body.cprLon));
+            } else if constexpr (std::is_same_v<T, SurfacePosition>) {
+                out += format("SURFACE  %s gs=%s trk=%s cpr=(%u,%u)", body.odd ? "odd " : "even",
+                              cell(body.speedKt, "%.1f").c_str(), cell(body.trackDeg, "%.1f").c_str(),
                               static_cast<unsigned>(body.cprLat),
                               static_cast<unsigned>(body.cprLon));
             } else if constexpr (std::is_same_v<T, Velocity>) {
@@ -184,8 +226,14 @@ std::string describeMessage(const Message& message) {
                 out += "ALTITUDE alt=" + cell(body.altitudeFt, "%d") + describeStatus(body.status);
             } else if constexpr (std::is_same_v<T, IdentityReply>) {
                 out += "IDENTITY squawk=" + body.squawk + describeStatus(body.status);
-            } else {
-                out += format("TC%u (not decoded)", body.typeCode);
+            } else if constexpr (std::is_same_v<T, Unsupported>) {
+                if (message.downlink == kDfExtendedSquitterNt && message.capability != 0 &&
+                    message.capability != 1 && message.capability != 2 && message.capability != 3 &&
+                    message.capability != 6) {
+                    out += format("DF18 CF%u (unsupported)", body.typeCode);
+                } else {
+                    out += format("TC%u (not decoded)", body.typeCode);
+                }
             }
         },
         message.body);
@@ -202,7 +250,7 @@ std::string toJson(const std::vector<Aircraft>& aircraft, double now) {
                                                      : std::nullopt;
         const std::optional<double> lon = a.position ? std::optional<double>(a.position->lon)
                                                      : std::nullopt;
-        out += "  {\"icao\":" + jsonString(formatIcao(a.icao));
+        out += "  {\"icao\":" + jsonString(formatAddress(a.icao, a.nonIcao));
         out += ",\"callsign\":" + (a.callsign.empty() ? std::string("null") : jsonString(a.callsign));
         out += ",\"category\":" + (a.category.empty() ? std::string("null") : jsonString(a.category));
         out += ",\"squawk\":" + (a.squawk.empty() ? std::string("null") : jsonString(a.squawk));
@@ -214,7 +262,10 @@ std::string toJson(const std::vector<Aircraft>& aircraft, double now) {
         out += ",\"heading\":" + jsonOr(a.headingDeg, "%.1f");
         out += ",\"vrate_fpm\":" + jsonOr(a.verticalRateFpm);
         out += format(",\"messages\":%u", static_cast<unsigned>(a.messages));
-        out += format(",\"seen_s\":%.1f}", now - a.lastSeen);
+        out += format(",\"seen_s\":%.1f", now - a.lastSeen);
+        out += ",\"on_ground\":" + jsonBool(a.onGround);
+        out += std::string(R"(,"source":")") + sourceLabel(a.source) + "\"";
+        out += std::string(",\"non_icao\":") + (a.nonIcao ? "true" : "false") + "}";
     }
     out += first ? "]}\n" : "\n]}\n";
     return out;

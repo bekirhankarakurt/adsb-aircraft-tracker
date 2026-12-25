@@ -74,6 +74,39 @@ ADSB_TEST(output, squawk_appears_only_when_known) {
     CHECK(contains(adsb::toJson(aircraft, 3.0), "\"squawk\":\"0356\""));
 }
 
+ADSB_TEST(output, surface_and_source_fields) {
+    adsb::Tracker t(adsb::GeoPoint{41.1, 28.9});
+    t.update(*adsb::decodeMessage(adsb::sim::encodeIdentification(0x4B00A1, "TAXI1", 2, 1)), 1.0);
+    t.update(*adsb::decodeMessage(adsb::sim::encodeSurfacePosition(0x4B00A1, 12.0, 80.0, 41.0, 29.0, false)),
+             1.0);
+    t.update(*adsb::decodeMessage(adsb::sim::encodeSurfacePosition(0x4B00A1, 12.0, 80.0, 41.0, 29.0, true)),
+             1.1);
+    auto other = adsb::sim::asDf18(adsb::sim::encodeIdentification(0x00F018, "GND17", 2, 3), 1);
+    t.update(*adsb::decodeMessage(other), 1.2);
+    const auto aircraft = t.snapshot();
+    const std::string json = adsb::toJson(aircraft, 2.0);
+    CHECK(contains(json, "\"on_ground\":true"));
+    CHECK(contains(json, "\"source\":\"adsb\""));
+    CHECK(contains(json, "\"icao\":\"~00F018\""));
+    CHECK(contains(json, "\"non_icao\":true"));
+    const std::string table = adsb::formatTable(aircraft, 2.0);
+    CHECK(contains(table, "GND"));
+    CHECK(contains(table, "~00F018"));
+    CHECK(contains(table, "SRC"));
+    const std::string html = adsb::renderMapHtml(json);
+    CHECK(contains(html, "on_ground"));
+    CHECK(contains(html, "#f4a261"));
+}
+
+ADSB_TEST(output, describe_surface_and_df18) {
+    const auto surface = *adsb::decodeMessage(
+        adsb::sim::encodeSurfacePosition(0x4B00A1, 12.0, 80.0, 41.0, 29.0, false));
+    CHECK(contains(adsb::describeMessage(surface), "SURFACE"));
+    const auto anon =
+        *adsb::decodeMessage(adsb::sim::asDf18(adsb::sim::encodeIdentification(0x00F018, "GND17", 2, 3), 1));
+    CHECK(contains(adsb::describeMessage(anon), "~00F018"));
+}
+
 ADSB_TEST(output, describe_surveillance_replies) {
     const auto describe = [](const char* hex) {
         return adsb::describeMessage(*adsb::decodeFrame(adsb::parseHexLine(hex)->bytes));

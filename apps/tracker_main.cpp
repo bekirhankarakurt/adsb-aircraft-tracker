@@ -7,6 +7,11 @@
 #include <optional>
 #include <string>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #include "adsb/beast.hpp"
 #include "adsb/demod.hpp"
 #include "adsb/input.hpp"
@@ -225,6 +230,9 @@ private:
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];

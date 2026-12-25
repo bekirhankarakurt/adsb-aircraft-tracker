@@ -1,0 +1,25 @@
+function(run_tracker label extra)
+  execute_process(COMMAND ${TRACKER} --ref 41.0,29.0 ${extra}
+                  OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+  if(NOT rc EQUAL 0 OR NOT out MATCHES "TAXI1" OR NOT out MATCHES "~00F018")
+    message(FATAL_ERROR "${label} run failed (rc=${rc}): ${out}${err}")
+  endif()
+endfunction()
+
+execute_process(COMMAND ${SIM} --surface --cycles 2 -f hex -o ${WORK_DIR}/surface.hex RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "adsb-sim hex failed (rc=${rc})")
+endif()
+run_tracker("hex" "${WORK_DIR}/surface.hex")
+
+execute_process(COMMAND ${SIM} --surface --cycles 2 -f iq -o ${WORK_DIR}/surface.iq RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "adsb-sim iq failed (rc=${rc})")
+endif()
+run_tracker("iq" "${WORK_DIR}/surface.iq")
+
+execute_process(COMMAND ${SIM} --surface --cycles 2 -f beast -o ${WORK_DIR}/surface.beast RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "adsb-sim beast failed (rc=${rc})")
+endif()
+run_tracker("beast" "${WORK_DIR}/surface.beast")

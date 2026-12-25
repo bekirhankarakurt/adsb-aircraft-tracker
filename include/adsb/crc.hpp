@@ -12,6 +12,7 @@ inline constexpr unsigned kDfAltitudeReply = 4;
 inline constexpr unsigned kDfIdentityReply = 5;
 inline constexpr unsigned kDfAllCallReply = 11;
 inline constexpr unsigned kDfExtendedSquitter = 17;
+inline constexpr unsigned kDfExtendedSquitterNt = 18;
 
 /// Holds a frame of either length; a 56-bit frame uses the first 7 bytes and leaves the rest zero.
 using FrameBytes = std::array<std::uint8_t, kLongFrameBytes>;

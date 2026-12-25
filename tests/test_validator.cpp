@@ -87,6 +87,26 @@ ADSB_TEST(validator, other_short_formats_are_rejected) {
     CHECK(check(v, adsb::FrameBytes{}, 0.0) == Integrity::Invalid);  // DF0
 }
 
+ADSB_TEST(validator, df18_crc_matches_df17_and_repair_keeps_df) {
+    adsb::FrameValidator v(true);
+    adsb::FrameBytes df18 = adsb::sim::asDf18(squitter(0xABCDEF), 0);
+    CHECK(check(v, df18, 0.0) == Integrity::Valid);
+    df18[6] = static_cast<std::uint8_t>(df18[6] ^ 0x04u);
+    CHECK(check(v, df18, 1.0) == Integrity::Corrected);
+    CHECK(adsb::downlinkFormat(df18) == adsb::kDfExtendedSquitterNt);
+
+    adsb::FrameBytes df17 = squitter(0xABCDEF);
+    df17[0] = static_cast<std::uint8_t>(df17[0] ^ 0x08u);
+    CHECK(check(v, df17, 2.0) == Integrity::Invalid);
+}
+
+ADSB_TEST(validator, non_icao_df18_does_not_confirm_an_address) {
+    adsb::FrameValidator v(true);
+    adsb::FrameBytes anon = adsb::sim::asDf18(squitter(kAltitudeIcao), 1);
+    CHECK(check(v, anon, 0.0) == Integrity::Valid);
+    CHECK(check(v, bytes(kAltitudeReply), 0.0) == Integrity::Invalid);
+}
+
 ADSB_TEST(validator, repair_must_not_change_the_frame_length) {
     adsb::FrameBytes f{};  // DF0 pattern with one flipped bit, which reads as DF16
     f[0] = 0x80;

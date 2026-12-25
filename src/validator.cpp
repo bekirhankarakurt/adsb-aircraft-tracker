@@ -20,11 +20,14 @@ Integrity FrameValidator::check(FrameBytes& frame, double time) {
 }
 
 Integrity FrameValidator::checkLong(FrameBytes& frame, double time) {
+    const unsigned format = downlinkFormat(frame);
     const Integrity integrity = verifyAndCorrect(frame, correctErrors_);
-    if (frameLength(frame) != kLongFrameBytes) {  // the "repair" turned it into a short format
-        return Integrity::Invalid;
+    if (downlinkFormat(frame) != format || frameLength(frame) != kLongFrameBytes) {
+        return Integrity::Invalid;  // a repair must not change the downlink format
     }
-    if (integrity == Integrity::Valid && downlinkFormat(frame) == kDfExtendedSquitter) {
+    if (integrity == Integrity::Valid &&
+        (format == kDfExtendedSquitter ||
+         (format == kDfExtendedSquitterNt && icaoAddressAnnounced(frame)))) {
         confirm(announcedAddress(frame), time);
     }
     return integrity;

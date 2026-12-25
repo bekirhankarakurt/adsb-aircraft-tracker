@@ -11,6 +11,9 @@ namespace adsb {
 
 enum class SpeedKind : std::uint8_t { GroundSpeed, IndicatedAirspeed, TrueAirspeed };
 
+/// Origin of an extended squitter: DF17/DF18 ADS-B, ADS-R rebroadcast, or TIS-B.
+enum class ReportSource : std::uint8_t { Adsb, Adsr, Tisb };
+
 struct Identification {
     std::string callsign;
     std::string category;  // e.g. "A3"
@@ -21,6 +24,15 @@ struct AirbornePosition {
     bool odd;
     std::uint32_t cprLat;
     std::uint32_t cprLon;
+};
+
+struct SurfacePosition {
+    std::optional<double> speedKt;     // from the movement field; empty when unavailable or reserved
+    std::optional<double> trackDeg;    // empty when the ground-track status bit is clear
+    bool odd = false;
+    bool timeSync = false;
+    std::uint32_t cprLat = 0;
+    std::uint32_t cprLon = 0;
 };
 
 struct Velocity {
@@ -61,14 +73,23 @@ struct Unsupported {
 };
 
 struct Message {
-    std::uint32_t icao;
-    unsigned capability;  // CA field; zero for DF4/DF5, which do not carry one
-    std::variant<Identification, AirbornePosition, Velocity, AllCallReply, AltitudeReply,
-                 IdentityReply, Unsupported>
+    std::uint32_t icao = 0;
+    unsigned capability = 0;  // CA field; CF for DF18; zero for DF4/DF5, which do not carry one
+    unsigned downlink = kDfExtendedSquitter;
+    bool nonIcao = false;
+    ReportSource source = ReportSource::Adsb;
+    std::variant<Identification, AirbornePosition, SurfacePosition, Velocity, AllCallReply,
+                 AltitudeReply, IdentityReply, Unsupported>
         body;
 };
 
-/// Decodes a DF17 extended squitter. Does not check the CRC; returns nullopt for other formats.
+/// Ground speed in knots from a surface movement field; nullopt when unavailable or reserved.
+[[nodiscard]] std::optional<double> decodeMovement(unsigned movement);
+
+/// True when the 24-bit address of a DF17/DF18 frame is an ICAO aircraft address.
+[[nodiscard]] bool icaoAddressAnnounced(const FrameBytes& frame);
+
+/// Decodes a DF17 or DF18 extended squitter. Does not check the CRC; returns nullopt for other formats.
 [[nodiscard]] std::optional<Message> decodeMessage(const FrameBytes& frame);
 
 /// Splits a DF11 parity overlay into its code; nullopt when it is not a valid II or SI code.

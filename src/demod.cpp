@@ -14,8 +14,12 @@ constexpr std::size_t windowSamples(std::size_t frameBytes) {
 }
 
 bool isSupported(unsigned format) {
-    return format == kDfExtendedSquitter || format == kDfAllCallReply ||
-           format == kDfAltitudeReply || format == kDfIdentityReply;
+    return format == kDfExtendedSquitter || format == kDfExtendedSquitterNt ||
+           format == kDfAllCallReply || format == kDfAltitudeReply || format == kDfIdentityReply;
+}
+
+bool isExtendedSquitter(unsigned format) {
+    return format == kDfExtendedSquitter || format == kDfExtendedSquitterNt;
 }
 
 std::array<float, 256> makeSquares() {
@@ -109,7 +113,7 @@ void Demodulator::scan() {
         const double time = static_cast<double>(base_ + pos) / kSampleRateHz;
         const Integrity integrity = validator_.check(frame, time);
         if (integrity == Integrity::Invalid || downlinkFormat(frame) != format) {
-            stats_.rejected += format == kDfExtendedSquitter ? 1u : 0u;
+            stats_.rejected += isExtendedSquitter(format) ? 1u : 0u;
             ++pos;
             continue;
         }
