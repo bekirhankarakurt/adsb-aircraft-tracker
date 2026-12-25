@@ -15,6 +15,11 @@ namespace adsb::sim {
                                         bool odd);
 [[nodiscard]] FrameBytes encodeGroundVelocity(std::uint32_t icao, double speedKt,
                                               double headingDeg, int verticalRateFpm);
+[[nodiscard]] FrameBytes encodeSurfacePosition(std::uint32_t icao, double speedKt, double trackDeg,
+                                               double lat, double lon, bool odd);
+
+/// Rewrites a DF17 frame as DF18 with the given CF and reseals parity.
+[[nodiscard]] FrameBytes asDf18(FrameBytes frame, unsigned cf);
 
 /// DF11 reply; `interrogatorOverlay` is the 7-bit CL/IC value (0 for an acquisition squitter).
 [[nodiscard]] FrameBytes encodeAllCall(std::uint32_t icao, unsigned interrogatorOverlay);
@@ -28,6 +33,7 @@ struct ScenarioOptions {
     double cycleSeconds = 4.0;
     unsigned corruptEvery = 0;  // flip one bit in every Nth frame (0 = none)
     bool surveillance = false;  // add DF11, DF4 and DF5 replies to every cycle
+    bool surface = false;       // add a taxiing aircraft and a DF18 emitter
 };
 
 /// Three aircraft near Istanbul; each cycle emits identification, even/odd position, velocity

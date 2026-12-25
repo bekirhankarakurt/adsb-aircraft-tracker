@@ -18,7 +18,7 @@ Decode 1090 MHz ADS-B straight from RTL-SDR IQ samples (or hex and Beast frames)
 
 - **Whole receive chain from scratch**: preamble detection, PPM demodulation, CRC-24, DF17 and DF4/DF5/DF11 decoding, CPR, tracking - no `libusb`, no `librtlsdr`, no third-party code.
 - **CRC-24 with single-bit error correction**: weak frames are repaired instead of dropped (see the `8 corrected` in the demo).
-- **Full DF17 position pipeline**: identification, airborne position (global even/odd and local CPR decoding), barometric altitude, ground/air speed, heading, vertical rate.
+- **Full DF17/DF18 position pipeline**: identification, airborne and surface position (global even/odd and local CPR decoding), barometric altitude, ground/air speed, heading, vertical rate. DF18 covers ADS-B from non-transponder devices, ADS-R and fine TIS-B.
 - **Surveillance replies**: altitude (DF4, including Gillham code), squawk (DF5) and all-call (DF11) frames, checked against recently confirmed aircraft addresses.
 - **Hardware optional**: reads captures, `rtl_sdr` pipes, `dump1090 --raw` style hex lines and Beast binary streams; the bundled simulator generates reproducible IQ so everything builds and is tested without a dongle.
 - **Engineering hygiene**: RAII, no raw `new`/`delete`, zero warnings under `-Wall -Wextra -Wpedantic -Wshadow -Wconversion`, CI on GCC, Clang and ASan/UBSan.
@@ -100,7 +100,7 @@ Open `map.html` in a browser for the aircraft plot.
 | Option | Description |
 |---|---|
 | `-f, --format iq\|hex\|beast` | input format; default is by extension (`.hex`/`.txt` = hex, `.beast` = Beast, otherwise IQ) |
-| `--ref LAT,LON` | receiver position; lets a single CPR frame be decoded (aircraft within ~180 NM) |
+| `--ref LAT,LON` | receiver position; lets a single CPR frame be decoded (airborne within ~180 NM, surface within ~45 NM). Surface fixes also need this or a previous position of the same aircraft |
 | `--json FILE` | write the aircraft snapshot as JSON (`-` = stdout) |
 | `--html FILE` | write a self-contained map page |
 | `--live` | refresh the table (and `--json`/`--html` files) once per second while reading |
@@ -112,7 +112,7 @@ Open `map.html` in a browser for the aircraft plot.
 
 Statistics go to stderr, so stdout stays clean for `--json -`. Exit codes: `0` ok, `1` I/O error, `2` usage error.
 
-`adsb-sim --out FILE [--format iq|hex|beast] [--cycles N] [--corrupt N] [--surveillance] [--seed N] [--noise A]` writes the deterministic 3-aircraft scenario used for the samples; `--surveillance` adds DF11, DF4 and DF5 replies.
+`adsb-sim --out FILE [--format iq|hex|beast] [--cycles N] [--corrupt N] [--surveillance] [--surface] [--seed N] [--noise A]` writes the deterministic 3-aircraft scenario used for the samples; `--surveillance` adds DF11, DF4 and DF5 replies; `--surface` adds a taxiing aircraft and a DF18 emitter.
 
 ### Recipes
 
@@ -166,7 +166,7 @@ nc localhost 30005 | ./build/adsb-tracker -f beast --live -
  rtl_sdr / file ──► Demodulator ──┐
  (8-bit IQ, 2 Msps)  magnitude,   │   RawFrame (56/112 bit, time) ┌──► table  (stdout)
                      preamble,    ├──► decodeFrame ────► Tracker ─┼──► JSON   (--json)
-                     PPM bits,    │    DF17, DF4/5/11    per ICAO,└──► HTML   (--html)
+                     PPM bits,    │    DF17/18, DF4/5/11 per ICAO,└──► HTML   (--html)
                      CRC-24 fix   │                      CPR pairing
  hex lines, Beast ────────────────┘
  (*HEX; @TS+HEX; HEX; binary)
@@ -193,7 +193,7 @@ nc localhost 30005 | ./build/adsb-tracker -f beast --live -
 | AVR with 12 MHz timestamp | `@000000B71B008D4840D6202CC371C32CE0576098;` |
 | Bare hex | `8D4840D6202CC371C32CE0576098` |
 
-Blank lines and lines starting with `#` are ignored; the length must match the downlink format (112 bits for DF17, 56 bits for DF4, DF5 and DF11).
+Blank lines and lines starting with `#` are ignored; the length must match the downlink format (112 bits for DF17 and DF18, 56 bits for DF4, DF5 and DF11).
 
 ### Beast input
 
@@ -212,10 +212,23 @@ A frame whose length does not match its downlink format is rejected. After damag
 | Type code | Content | Decoded fields |
 |---|---|---|
 | 1-4 | Identification | callsign, category (e.g. `A3`) |
+| 5-8 | Surface position | movement (ground speed), ground track, CPR lat/lon, even/odd flag, on-ground |
 | 9-18 | Airborne position (baro) | altitude (25 ft or Gillham 100 ft), CPR lat/lon, even/odd flag |
 | 20-22 | Airborne position (GNSS) | CPR lat/lon, even/odd flag |
 | 19 (sub 1-2) | Ground speed | speed, track, vertical rate |
 | 19 (sub 3-4) | Airspeed | IAS/TAS, heading, vertical rate |
+
+### DF18 extended squitters
+
+| CF | Content | Handling |
+|---|---|---|
+| 0 | ADS-B, ICAO address | ME decoded like DF17 |
+| 1 | ADS-B, non-ICAO address | ME decoded like DF17; address marked with `~` |
+| 2, 3 | Fine TIS-B | fields whose layout matches DF17; IMF marks a non-ICAO address |
+| 6 | ADS-R | same ME layout as DF17; IMF marks a non-ICAO address |
+| other | management, coarse TIS-B, reserved | reported as unsupported |
+
+Parity is the same as DF17, including single-bit correction. A repair is discarded if it would change the downlink format.
 
 ### Surveillance frames decoded
 
@@ -234,12 +247,12 @@ The interrogator code and flight status (airborne/ground, alert, ident) are show
  "speed_kt":249.6,"speed_type":"gs","heading":74.9,"vrate_fpm":1472,"messages":20,"seen_s":0.0}
 ```
 
-Unknown values are `null`. `speed_type` is `gs`, `ias` or `tas`.
+Unknown values are `null`. `speed_type` is `gs`, `ias` or `tas`. Additional keys: `on_ground`, `source` (`adsb`, `adsr` or `tisb`) and `non_icao`. Non-ICAO addresses are written with a `~` prefix.
 
 ## Testing
 
 ```bash
-ctest --test-dir build --output-on-failure   # 18 tests
+ctest --test-dir build --output-on-failure   # 19 tests
 ./build/tests/adsb_tests crc                 # run one unit suite directly
 ```
 
@@ -247,9 +260,9 @@ ctest --test-dir build --output-on-failure   # 18 tests
 |---|---|
 | `crc` | zero remainder, parity sealing, all 112 single-bit repairs, double-bit rejection, published parity overlays |
 | `codes` | published Gillham altitudes, full Gray sequence -1200 to 126700 ft, squawks |
-| `message` | published reference frames, interrogator codes, flight status, encoder round trip |
+| `message` | published reference frames, surface movement bands, DF18 CF handling, interrogator codes, flight status, encoder round trip |
 | `validator` | address confirmation and expiry, overlay ranges, bit errors in short frames |
-| `cpr` | zone table, published even/odd pair, global/local agreement, zone-boundary rejection |
+| `cpr` | zone table, published even/odd pair, surface CPR, global/local agreement, zone-boundary rejection |
 | `demod` | exact frame recovery, 1-byte chunks, timestamps, bit repair, heavy noise, pure noise |
 | `input`, `tracker`, `output` | hex dialects, CPR pairing/pruning, JSON escaping, table, HTML |
 | `beast` | escaping, resynchronization, truncation at every byte, length and parity errors, missing timestamps |
@@ -264,7 +277,7 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 
 **No aircraft appear with a real dongle.** Use `-s 2000000` exactly; any other rate breaks the 2 Msps timing assumption. Raise gain (`-g 40`), use a 1090 MHz antenna and keep it near a window.
 
-**Aircraft show up without a position.** A global fix needs one even and one odd frame within 10 s. Pass `--ref LAT,LON` to decode single frames near your location.
+**Aircraft show up without a position.** A global airborne fix needs one even and one odd frame within 10 s. Surface fixes need a reference (`--ref` or a previous position) even when both CPR formats are present. Pass `--ref LAT,LON` to decode single frames near your location.
 
 **Why is the altitude `-`?** The aircraft has sent no altitude yet, or only an empty, unassigned or metric altitude code.
 
@@ -283,7 +296,7 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 │   ├── demod.hpp           streaming IQ -> frames (preamble, PPM)
 │   ├── input.hpp           hex line parser, IQ/hex stream readers
 │   ├── beast.hpp           Beast binary parser and stream reader
-│   ├── message.hpp         DF17, DF4, DF5 and DF11 message types and decoders
+│   ├── message.hpp         DF17, DF18, DF4, DF5 and DF11 message types and decoders
 │   ├── validator.hpp       frame acceptance, confirmed addresses
 │   ├── cpr.hpp             CPR encode, global and local decode
 │   ├── tracker.hpp         per-ICAO aircraft state
@@ -313,7 +326,7 @@ Sanitizer run: `cmake -S . -B build-san -DADSB_SANITIZE=ON && cmake --build buil
 - [x] Binary Beast input
 - [x] Gillham (Gray-coded) altitude
 - [x] DF11 / DF4 / DF5 frames
-- [ ] DF18 (TIS-B) frames
+- [x] DF18 (TIS-B) frames
 - [ ] 2.4 Msps oversampled demodulation
 - [ ] Map tiles in the HTML view
 

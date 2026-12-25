@@ -31,6 +31,34 @@ FrameBytes assemble(std::uint32_t icao, std::uint64_t me) {
     return f;
 }
 
+unsigned movementCode(double speedKt) {
+    if (speedKt < 0.0) {
+        return 0;
+    }
+    if (speedKt < 0.125) {
+        return 1;
+    }
+    if (speedKt < 1.0) {
+        return 2u + static_cast<unsigned>((speedKt - 0.125) / 0.125);
+    }
+    if (speedKt < 2.0) {
+        return 9u + static_cast<unsigned>((speedKt - 1.0) / 0.25);
+    }
+    if (speedKt < 15.0) {
+        return 13u + static_cast<unsigned>((speedKt - 2.0) / 0.5);
+    }
+    if (speedKt < 70.0) {
+        return 39u + static_cast<unsigned>(speedKt - 15.0);
+    }
+    if (speedKt < 100.0) {
+        return 94u + static_cast<unsigned>((speedKt - 70.0) / 2.0);
+    }
+    if (speedKt < 175.0) {
+        return 109u + static_cast<unsigned>((speedKt - 100.0) / 5.0);
+    }
+    return 124;
+}
+
 unsigned altitudeCode12(int altitudeFt) {
     const auto n = static_cast<unsigned>((altitudeFt + 1000) / 25);
     return ((n & 0x7F0u) << 1) | 0x10u | (n & 0xFu);
@@ -132,6 +160,27 @@ FrameBytes encodeGroundVelocity(std::uint32_t icao, double speedKt, double headi
     return assemble(icao, me);
 }
 
+FrameBytes encodeSurfacePosition(std::uint32_t icao, double speedKt, double trackDeg, double lat,
+                                 double lon, bool odd) {
+    const CprCoordinates cpr = cprEncodeSurface({lat, lon}, odd);
+    const unsigned track = static_cast<unsigned>(std::lround(trackDeg * 128.0 / 360.0)) & 0x7Fu;
+    std::uint64_t me = 0;
+    putBits(me, 1, 5, 7);
+    putBits(me, 6, 7, movementCode(speedKt));
+    putBits(me, 13, 1, 1);
+    putBits(me, 14, 7, track);
+    putBits(me, 22, 1, odd ? 1u : 0u);
+    putBits(me, 23, 17, cpr.lat);
+    putBits(me, 40, 17, cpr.lon);
+    return assemble(icao, me);
+}
+
+FrameBytes asDf18(FrameBytes frame, unsigned cf) {
+    frame[0] = static_cast<std::uint8_t>((kDfExtendedSquitterNt << 3) | (cf & 7u));
+    sealParity(frame);
+    return frame;
+}
+
 FrameBytes encodeAllCall(std::uint32_t icao, unsigned interrogatorOverlay) {
     FrameBytes f{};
     f[0] = static_cast<std::uint8_t>(kDfAllCallReply << 3 | 5u);
@@ -181,6 +230,22 @@ std::vector<FrameBytes> buildScenario(const ScenarioOptions& options) {
                 frames.push_back(encodeAltitudeReply(p.icao, alt));
                 frames.push_back(encodeIdentityReply(p.icao, p.squawk));
             }
+        }
+        if (options.surface) {
+            constexpr std::uint32_t kTaxiIcao = 0x4B00A1;
+            constexpr std::uint32_t kNtAddress = 0x00F018;
+            const double taxiLat = 40.9760 + 0.00015 * static_cast<double>(cycle);
+            const double taxiLon = 28.8140 + 0.00040 * static_cast<double>(cycle);
+            frames.push_back(encodeIdentification(kTaxiIcao, "TAXI1", 2, 1));
+            frames.push_back(encodeSurfacePosition(kTaxiIcao, 12.0, 80.0, taxiLat, taxiLon, false));
+            frames.push_back(encodeSurfacePosition(kTaxiIcao, 12.0, 80.0, taxiLat, taxiLon, true));
+            frames.push_back(asDf18(encodeIdentification(kNtAddress, "GND17", 2, 3), 1));
+            frames.push_back(
+                asDf18(encodeSurfacePosition(kNtAddress, 8.0, 270.0, taxiLat + 0.001, taxiLon, false),
+                       1));
+            frames.push_back(
+                asDf18(encodeSurfacePosition(kNtAddress, 8.0, 270.0, taxiLat + 0.001, taxiLon, true),
+                       1));
         }
     }
     if (options.corruptEvery > 0) {

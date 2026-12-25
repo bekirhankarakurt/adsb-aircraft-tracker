@@ -30,4 +30,15 @@ inline constexpr std::uint32_t kCprBits = 17;
 /// Decode of a single frame relative to a reference within roughly 180 NM.
 [[nodiscard]] GeoPoint cprDecodeLocal(CprCoordinates frame, bool odd, GeoPoint reference);
 
+/// Encodes a surface position; surface CPR zones span 90 degrees rather than 360.
+[[nodiscard]] CprCoordinates cprEncodeSurface(GeoPoint position, bool odd);
+
+/// Surface even/odd decode. The 90-degree encoding leaves two latitude and four longitude
+/// candidates, so `reference` selects the nearest solution. Returns nullopt without a usable fix.
+[[nodiscard]] std::optional<GeoPoint> cprDecodeGlobalSurface(CprCoordinates even, CprCoordinates odd,
+                                                             bool latestIsOdd, GeoPoint reference);
+
+/// Surface decode of a single frame relative to a reference within roughly 45 NM.
+[[nodiscard]] GeoPoint cprDecodeLocalSurface(CprCoordinates frame, bool odd, GeoPoint reference);
+
 }  // namespace adsb

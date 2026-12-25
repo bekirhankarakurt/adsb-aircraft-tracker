@@ -158,6 +158,15 @@ ADSB_TEST(beast, frames_without_reception_time_do_not_move_the_clock) {
     }
 }
 
+ADSB_TEST(beast, surface_scenario_round_trips) {
+    adsb::sim::ScenarioOptions options;
+    options.cycles = 1;
+    options.surface = true;
+    const auto frames = adsb::sim::buildScenario(options);
+    const Result r = decode(adsb::sim::toBeast(frames));
+    CHECK(r.frames.size() == frames.size());
+}
+
 ADSB_TEST(beast, simulator_output_round_trips) {
     adsb::sim::ScenarioOptions options;
     options.surveillance = true;

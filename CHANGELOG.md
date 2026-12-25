@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Surface position decoding (type codes 5-8): movement, ground track, on-ground state and surface CPR.
+- DF18 extended squitters: CF 0/1 ADS-B, CF 2/3 fine TIS-B, CF 6 ADS-R, with ICAO and non-ICAO addresses kept separate.
+- `on_ground`, `source` and `non_icao` in JSON, plus matching table and HTML map fields.
+- `adsb-sim --surface`.
 - Gillham (Gray-coded) 100 ft altitude decoding.
 - DF4 altitude, DF5 identity (squawk) and DF11 all-call decoding from IQ and 56-bit hex input,
   accepted only for aircraft confirmed by a frame with plain parity in the last 60 s.

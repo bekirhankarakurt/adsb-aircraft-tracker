@@ -120,6 +120,17 @@ ADSB_TEST(demod, short_frame_at_the_end_of_the_stream) {
     CHECK(c.frames.size() == 1);
 }
 
+ADSB_TEST(demod, recovers_surface_and_df18_frames) {
+    adsb::sim::ScenarioOptions o;
+    o.cycles = 1;
+    o.surface = true;
+    const auto frames = adsb::sim::buildScenario(o);
+    Capture c;
+    const auto stats = c.run(adsb::sim::synthesizeIq(frames, {}), 1 << 16);
+    CHECK(c.frames.size() == frames.size());
+    CHECK(stats.valid == frames.size());
+}
+
 ADSB_TEST(demod, replies_of_unknown_aircraft_are_dropped) {
     Capture c;
     (void)c.run(adsb::sim::synthesizeIq({adsb::sim::encodeAltitudeReply(0x4BA8F2, 9000),

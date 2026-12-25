@@ -10,6 +10,9 @@ namespace adsb {
 
 [[nodiscard]] std::string formatIcao(std::uint32_t icao);
 
+/// ICAO hex, or `~` plus hex when `nonIcao` is set.
+[[nodiscard]] std::string formatAddress(std::uint32_t address, bool nonIcao);
+
 /// Fixed-width aircraft table; `now` is used to compute the "seen" column. A SQWK column is
 /// added once any aircraft has reported a squawk.
 [[nodiscard]] std::string formatTable(const std::vector<Aircraft>& aircraft, double now);

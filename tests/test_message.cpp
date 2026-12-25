@@ -1,3 +1,4 @@
+#include <cmath>
 #include <variant>
 
 #include "adsb/input.hpp"
@@ -147,6 +148,93 @@ ADSB_TEST(message, flight_status_values) {
 ADSB_TEST(message, unsupported_short_formats_are_ignored) {
     CHECK(!adsb::decodeFrame(adsb::FrameBytes{}).has_value());  // DF0
     CHECK(!adsb::decodeShortFrame(adsb::parseHexLine("8D4840D6202CC371C32CE0576098")->bytes));
+}
+
+ADSB_TEST(message, surface_position_fields) {
+    const auto even = adsb::parseHexLine("8C4841753AAB238733C8CD4020B1");
+    const auto odd = adsb::parseHexLine("8C4841753A8A35323FAEBDAC702D");
+    CHECK(even && odd);
+    if (!even || !odd) {
+        return;
+    }
+    CHECK(adsb::crcRemainder(even->bytes) == 0);
+    CHECK(adsb::crcRemainder(odd->bytes) == 0);
+    const auto m = adsb::decodeMessage(even->bytes);
+    CHECK(m.has_value() && m->icao == 0x484175 && !m->nonIcao);
+    const auto* p = m ? std::get_if<adsb::SurfacePosition>(&m->body) : nullptr;
+    CHECK(p != nullptr);
+    if (p != nullptr) {
+        CHECK(!p->odd);
+        CHECK(p->cprLat == 115609);
+        CHECK(p->cprLon == 116941);
+        CHECK(p->speedKt.has_value());
+        CHECK(p->trackDeg.has_value());
+    }
+}
+
+ADSB_TEST(message, movement_band_boundaries) {
+    CHECK(!adsb::decodeMovement(0).has_value());
+    CHECK(adsb::decodeMovement(1) == 0.0);
+    CHECK_NEAR(*adsb::decodeMovement(2), 0.125, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(8), 0.875, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(9), 1.0, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(12), 1.75, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(13), 2.0, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(38), 14.5, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(39), 15.0, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(93), 69.0, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(94), 70.0, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(108), 98.0, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(109), 100.0, 1e-9);
+    CHECK_NEAR(*adsb::decodeMovement(123), 170.0, 1e-9);
+    CHECK(adsb::decodeMovement(124) == 175.0);
+    CHECK(!adsb::decodeMovement(125).has_value());
+    CHECK(!adsb::decodeMovement(127).has_value());
+}
+
+ADSB_TEST(message, surface_encoder_round_trip) {
+    const auto f = adsb::sim::encodeSurfacePosition(0x4B00A1, 12.0, 90.0, 41.0, 29.0, true);
+    CHECK(adsb::crcRemainder(f) == 0);
+    const auto m = adsb::decodeMessage(f);
+    const auto* p = std::get_if<adsb::SurfacePosition>(&m->body);
+    CHECK(p != nullptr && p->odd);
+    CHECK(p->speedKt && std::fabs(*p->speedKt - 12.0) < 0.6);
+    CHECK(p->trackDeg && std::fabs(*p->trackDeg - 90.0) < 3.0);
+}
+
+ADSB_TEST(message, df18_cf_handling) {
+    const auto ident = adsb::sim::encodeIdentification(0xABCDEF, "TEST12", 4, 3);
+    const auto cf0 = adsb::decodeMessage(adsb::sim::asDf18(ident, 0));
+    CHECK(cf0 && cf0->downlink == 18 && !cf0->nonIcao && cf0->source == adsb::ReportSource::Adsb);
+    CHECK(std::get_if<adsb::Identification>(&cf0->body) != nullptr);
+
+    const auto cf1 = adsb::decodeMessage(adsb::sim::asDf18(ident, 1));
+    CHECK(cf1 && cf1->nonIcao && cf1->icao == 0xABCDEF);
+
+    auto airborne = adsb::sim::encodePosition(0xABCDEF, 12000, 41.0, 29.0, false);
+    airborne[4] = static_cast<std::uint8_t>(airborne[4] | 0x01u);  // IMF = 1
+    adsb::sealParity(airborne);
+    const auto tisb = adsb::decodeMessage(adsb::sim::asDf18(airborne, 2));
+    CHECK(tisb && tisb->source == adsb::ReportSource::Tisb && tisb->nonIcao);
+    CHECK(std::get_if<adsb::AirbornePosition>(&tisb->body) != nullptr);
+
+    const auto cf3 = adsb::decodeMessage(adsb::sim::asDf18(ident, 3));
+    CHECK(cf3 && cf3->source == adsb::ReportSource::Tisb);
+    CHECK(std::get_if<adsb::Identification>(&cf3->body) != nullptr);
+
+    auto velocity = adsb::sim::encodeGroundVelocity(0xABCDEF, 200.0, 90.0, 0);
+    const auto tisbVel = adsb::decodeMessage(adsb::sim::asDf18(velocity, 2));
+    CHECK(tisbVel && std::holds_alternative<adsb::Unsupported>(tisbVel->body));
+
+    const auto adsr = adsb::decodeMessage(adsb::sim::asDf18(ident, 6));
+    CHECK(adsr && adsr->source == adsb::ReportSource::Adsr && !adsr->nonIcao);
+
+    const auto cf4 = adsb::decodeMessage(adsb::sim::asDf18(ident, 4));
+    CHECK(cf4 && std::holds_alternative<adsb::Unsupported>(cf4->body));
+    const auto cf5 = adsb::decodeMessage(adsb::sim::asDf18(ident, 5));
+    CHECK(cf5 && std::holds_alternative<adsb::Unsupported>(cf5->body));
+    const auto cf7 = adsb::decodeMessage(adsb::sim::asDf18(ident, 7));
+    CHECK(cf7 && std::holds_alternative<adsb::Unsupported>(cf7->body));
 }
 
 ADSB_TEST(message, reply_encoder_round_trip) {

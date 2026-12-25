@@ -1,5 +1,9 @@
+#include <cstdio>
 #include <sstream>
+#include <string>
 #include <vector>
+
+#include "adsb/sim.hpp"
 
 #include "adsb/input.hpp"
 #include "check.hpp"
@@ -49,6 +53,18 @@ ADSB_TEST(input, short_frames_must_match_their_downlink_format) {
     CHECK(!adsb::parseHexLine("*5D484FDEA248F;").has_value());
     CHECK(!adsb::parseHexLine("*5D484FDEA248FG;").has_value());
     CHECK(!adsb::parseHexLine("@000000B71B00;").has_value());
+}
+
+ADSB_TEST(input, df18_hex_line_is_accepted) {
+    const auto frame = adsb::sim::asDf18(adsb::sim::encodeIdentification(0xABCDEF, "TEST", 4, 0), 0);
+    std::string line = "*";
+    for (std::size_t i = 0; i < adsb::frameLength(frame); ++i) {
+        char buf[3];
+        std::snprintf(buf, sizeof buf, "%02X", static_cast<unsigned>(frame[i]));
+        line += buf;
+    }
+    line += ";";
+    CHECK(adsb::parseHexLine(line).has_value());
 }
 
 ADSB_TEST(input, reader_accepts_replies_of_confirmed_aircraft_only) {

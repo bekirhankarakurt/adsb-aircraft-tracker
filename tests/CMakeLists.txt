@@ -38,3 +38,6 @@ add_test(NAME cli.beast
           -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/beast_check.cmake)
 add_test(NAME cli.bad_option COMMAND adsb-tracker --nope)
 set_tests_properties(cli.bad_option PROPERTIES WILL_FAIL TRUE)
+add_test(NAME cli.surface_hex
+  COMMAND ${CMAKE_COMMAND} -DTRACKER=$<TARGET_FILE:adsb-tracker> -DSIM=$<TARGET_FILE:adsb-sim>
+          -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/surface_check.cmake)

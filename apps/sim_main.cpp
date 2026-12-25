@@ -15,6 +15,7 @@ constexpr const char kUsage[] =
     "      --cycles N      report cycles per aircraft (default 5)\n"
     "      --corrupt N     flip one bit in every Nth frame (default 0 = off)\n"
     "      --surveillance  also emit DF11, DF4 and DF5 replies\n"
+    "      --surface       also emit a taxiing aircraft and a DF18 emitter\n"
     "      --seed N        noise seed (default 1)\n"
     "      --noise A       uniform noise amplitude, ADC counts (default 6)\n"
     "  -h, --help          show this help\n"
@@ -55,6 +56,8 @@ int main(int argc, char** argv) {
             scenario.corruptEvery = static_cast<unsigned>(std::strtoul(value(), nullptr, 10));
         } else if (arg == "--surveillance") {
             scenario.surveillance = true;
+        } else if (arg == "--surface") {
+            scenario.surface = true;
         } else if (arg == "--seed") {
             iq.seed = std::strtoull(value(), nullptr, 10);
         } else if (arg == "--noise") {
